@@ -9,7 +9,7 @@ import {createPolicyDocx} from '../public/core/docx.js';
 import {createProfile, createProject, createWorkspaceState, addProject, projectsFor, sourcesForProject} from '../public/workspace/models.js';
 import {migrateLegacyWorkspace} from '../public/core/migration.js';
 import {parseRoute, projectRoute} from '../public/core/router.js';
-import {createSampleWorkspaceInstance} from '../public/samples/daegu-profile.js';
+import {createSampleWorkspaceInstance, syncSampleProjects} from '../public/samples/daegu-profile.js';
 import {profileRows} from '../public/analysis/profiling.js';
 import {createWorkspaceStorage} from '../public/core/storage.js';
 
@@ -88,15 +88,19 @@ test('기존 작업공간 마이그레이션은 반복 실행해도 중복되지
   assert.deepEqual(second.projects[0].sourceIds,['source-1']);
 });
 
-test('예시 프로필 인스턴스마다 독립 ID와 네 개 프로젝트를 만든다',()=>{
+test('예시 프로필 인스턴스마다 독립 ID와 다섯 개 프로젝트를 만든다',()=>{
   const first=createSampleWorkspaceInstance('a'),second=createSampleWorkspaceInstance('b');
-  assert.equal(first.projects.length,4);assert.notEqual(first.profile.id,second.profile.id);
+  assert.equal(first.projects.length,5);assert.notEqual(first.profile.id,second.profile.id);
   assert.ok(first.projects.every(item=>item.profileId===first.profile.id));
+  assert.ok(first.projects.some(item=>item.templateId==='sample-budget-simulation'&&item.enabledModules.includes('budget')));
+  const legacy={version:2,profiles:[{...first.profile,templateId:undefined}],projects:first.projects.filter(item=>item.templateId!=='sample-budget-simulation')};
+  assert.equal(syncSampleProjects(legacy).projects.length,5);
 });
 
 test('워크스페이스 프로젝트 라우트를 안전하게 해석한다',()=>{
   const hash=projectRoute('profile / 1','project / 1','workflow');
   assert.deepEqual(parseRoute('#'+hash),{kind:'project',profileId:'profile / 1',projectId:'project / 1',section:'workflow'});
+  assert.equal(parseRoute('#'+projectRoute('profile','project','budget')).section,'budget');
   assert.equal(parseRoute('#workspace/missing/project').kind,'invalid');
 });
 

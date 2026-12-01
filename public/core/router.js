@@ -1,5 +1,5 @@
 const legacySections={dashboard:'dashboard',data:'data',geography:'geography',simulation:'simulation',research:'workflow',ai:'chat',reports:'reports'};
-const projectSections=new Set(['overview','dashboard','data','workflow','chat','simulation','reports']);
+const projectSections=new Set(['overview','dashboard','data','workflow','chat','simulation','budget','reports']);
 
 export function parseRoute(hash='') {
   const value=hash.replace(/^#/,'');

@@ -10,7 +10,7 @@ import {createPolicyDocx} from './core/docx.js';
 import {migrateLegacyWorkspace} from './core/migration.js';
 import {parseRoute, workspaceRoute, projectRoute} from './core/router.js';
 import {addProfile, addProject, createProfile, createProject, projectsFor, updateProject} from './workspace/models.js';
-import {createSampleWorkspaceInstance} from './samples/daegu-profile.js';
+import {createSampleWorkspaceInstance, syncSampleProjects} from './samples/daegu-profile.js';
 import {profileRows} from './analysis/profiling.js';
 const nav = {
   'workspace-home':['워크스페이스 홈','home'], 'project-overview':['프로젝트 개요','layers'], 'workspace-missing':['워크스페이스 오류','search'],
@@ -25,7 +25,7 @@ const welcomePages = ['home','account','setup','projects'];
 
 const storage=createWorkspaceStorage({onError:message=>toast(message)});
 const {read,write}=storage;
-let workspace=migrateLegacyWorkspace({workspace:storage.readWorkspace(),profile:read('profile',null),savedPlans:read('discovery-plans',[])});
+let workspace=syncSampleProjects(migrateLegacyWorkspace({workspace:storage.readWorkspace(),profile:read('profile',null),savedPlans:read('discovery-plans',[])}));
 storage.writeWorkspace(workspace);
 const savedScenarios=read('scenarios',[]).map(item=>item?.budget>0&&item.budget<1000000?{
   ...item,budget:item.budget*1000000,spend:item.spend*1000000
@@ -122,7 +122,7 @@ function syncRoute() {
     state.activeProfileId=profile.id;state.activeProjectId=project?.id??null;state.profile=profile;
     persistWorkspace({...state.workspace,activeProfileId:profile.id,activeProjectId:project?.id??null});
     const workspacePages={home:'workspace-home',data:'data',discover:'discover',assistant:'ai'};
-    const projectPages={overview:'project-overview',dashboard:'dashboard',data:'data',workflow:'research',chat:'ai',simulation:'simulation',reports:'reports'};
+    const projectPages={overview:'project-overview',dashboard:'dashboard',data:'data',workflow:'research',chat:'ai',simulation:'simulation',budget:'budget',reports:'reports'};
     state.page=parsed.kind==='project'?projectPages[parsed.section]:workspacePages[parsed.section];
     state.detail=null;state.planContext=null;loadProjectState();render();
     if (scopeChanged) {state.sources=[];void loadProfileSources(profile.id);}
@@ -164,14 +164,14 @@ function renderShell() {
     ['홈',workspaceRoute(profile.id,'home'),'home','workspace-home'],['AI 어시스턴트',workspaceRoute(profile.id,'assistant'),'ai','ai'],
     ['데이터 보관함',workspaceRoute(profile.id,'data'),'database','data'],['AI 데이터 탐색',workspaceRoute(profile.id,'discover'),'search','discover']
   ]:[];
-  const projectLinks=project?[['개요','overview','layers','project-overview'],['대시보드','dashboard','dashboard','dashboard'],['프로젝트 데이터','data','database','data'],['분석 워크플로우','workflow','layers','research'],['AI 대화','chat','ai','ai'],['시뮬레이션','simulation','sim','simulation'],['보고서','reports','report','reports']]:[];
+  const projectLinks=project?[['개요','overview','layers','project-overview'],['대시보드','dashboard','dashboard','dashboard'],['프로젝트 데이터','data','database','data'],['분석 워크플로우','workflow','layers','research'],['AI 대화','chat','ai','ai'],['시뮬레이션','simulation','sim','simulation'],['예산 최적화','budget','chart','budget'],['보고서','reports','report','reports']]:[];
   const sideSection=(id,label,body,extra='')=>{
     const open=state.sidebarSections?.[id]!==false;
     return `<section class="side-section ${open?'is-open':''}" data-side-section="${id}"><div class="side-section-head"><button type="button" class="side-section-toggle" data-action="sidebar-section" data-section="${id}" aria-expanded="${open}" aria-controls="side-section-${id}"><span>${label}</span>${icon('chevron',13)}</button>${extra}</div><div class="side-section-body" id="side-section-${id}">${body}</div></section>`;
   };
   const commonNav=`<nav aria-label="공통 메뉴">${common.map(([label,href,glyph,page])=>`<a href="#${href}" ${state.page===page&&!project?'aria-current="page"':''}>${icon(glyph,19)}<span class="side-label">${label}</span></a>`).join('')}</nav>`;
   const projectsNav=`<nav class="side-projects" aria-label="프로젝트 목록">${profileProjects.map(item=>`<a href="#${projectRoute(profile.id,item.id,'overview')}" ${item.id===project?.id?'aria-current="page"':''}>${icon(item.favorite?'star':'layers',17)}<span class="side-label">${escape(item.title)}</span></a>`).join('')||'<span class="side-label side-empty">프로젝트가 없습니다.</span>'}</nav>`;
-  const currentNav=project?`<nav aria-label="현재 프로젝트 메뉴">${projectLinks.filter(([,, ,page])=>page!=='simulation'||project.enabledModules.includes('simulation')).map(([label,section,glyph,page])=>`<a href="#${projectRoute(profile.id,project.id,section)}" ${state.page===page?'aria-current="page"':''}>${icon(glyph,19)}<span class="side-label">${label}</span></a>`).join('')}</nav>`:'';
+  const currentNav=project?`<nav aria-label="현재 프로젝트 메뉴">${projectLinks.filter(([,, ,page])=>!['simulation','budget'].includes(page)||project.enabledModules.includes(page)).map(([label,section,glyph,page])=>`<a href="#${projectRoute(profile.id,project.id,section)}" ${state.page===page?'aria-current="page"':''}>${icon(glyph,19)}<span class="side-label">${label}</span></a>`).join('')}</nav>`:'';
   $('#sidebar').innerHTML = `<a class="brand" href="#${profile?workspaceRoute(profile.id):'projects'}" aria-label="${workspaceTitle}"><div class="brand-icon">${icon('city',27)}</div><div class="side-label"><b>${workspaceTitle}</b><span>${profileName}${profile?.type==='sample'?' · 예시 프로필':''}</span></div></a>
     <div class="side-scroll">${sideSection('common','공통',commonNav)}${sideSection('projects','프로젝트',projectsNav,'<button type="button" class="side-project-add" data-action="project-new" aria-label="새 프로젝트 생성">＋</button>')}${project?sideSection('current','현재 프로젝트',currentNav):''}</div>
     <div class="side-footer"><div class="workspace-tag"><div class="workspace-icon">${icon(profile?.type==='sample'?'map':'users',18)}</div><div class="side-label"><strong>${profileName}</strong><span>${project?escape(project.title):'프로필 워크스페이스'}</span></div></div><button type="button" class="collapse" data-action="collapse" aria-label="${state.collapsed?'사이드바 펼치기':'사이드바 접기'}">${icon('collapse',19)}<span class="side-label">사이드바 접기</span></button><a class="side-label side-home-link" href="#home">홈으로 돌아가기</a></div>`;

@@ -19,6 +19,11 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
     }
   }
 
+  function remove(key) {
+    try { localStorage.removeItem(prefix+key); return true; }
+    catch { return false; }
+  }
+
   function openSourceStore() {
     if (!sourceStore) sourceStore=new Promise((resolve,reject)=>{
       const request=indexedDB.open('city-twin-data',1);
@@ -30,17 +35,20 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
     return sourceStore;
   }
 
-  function sourceRecord(db, update) {
+  function sourceRecord(db, update, scopeId='legacy') {
     return new Promise((resolve,reject)=>{
       const transaction=db.transaction('workspace',update?'readwrite':'readonly');
       const store=transaction.objectStore('workspace');
-      const request=store.get('sources');
+      const key=`sources:${scopeId}`;
+      const request=store.get(key);
       let stored;
       request.onsuccess=()=>{
         stored=request.result;
+        if (!update && !Array.isArray(stored) && (scopeId==='legacy'||scopeId==='legacy-workspace')) stored=read('sources',[]);
         if (update) {
-          stored=update(Array.isArray(stored)?stored:read('sources',[]));
-          store.put(stored,'sources');
+          const fallback=(scopeId==='legacy'||scopeId==='legacy-workspace')?read('sources',[]):read(`sources:${scopeId}`,[]);
+          stored=update(Array.isArray(stored)?stored:fallback);
+          store.put(stored,key);
         }
       };
       transaction.oncomplete=()=>resolve(stored);
@@ -48,24 +56,31 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
     });
   }
 
-  async function loadSources() {
-    return sourceRecord(await openSourceStore());
+  async function loadSources(scopeId='legacy') {
+    try { return await sourceRecord(await openSourceStore(),null,scopeId); }
+    catch { return read(`sources:${scopeId}`,(scopeId==='legacy'||scopeId==='legacy-workspace')?read('sources',[]):[]); }
   }
 
-  function updateSources(currentSources, update) {
+  function updateSources(currentSources, update, scopeId='legacy') {
     const task=sourceWrites.then(async()=>{
       const db=await openSourceStore().catch(()=>null);
       if (db) {
-        try { return await sourceRecord(db,update); }
+        try { return await sourceRecord(db,update,scopeId); }
         catch { throw new Error('브라우저 저장 공간을 확인하거나 자료를 나누어 등록해 주세요.'); }
       }
       const updated=update(currentSources);
-      if (!write('sources',updated)) throw new Error('브라우저 저장 공간이 부족합니다. 자료를 나누어 등록해 주세요.');
+      if (!write(`sources:${scopeId}`,updated)) throw new Error('브라우저 저장 공간이 부족합니다. 자료를 나누어 등록해 주세요.');
       return updated;
     });
     sourceWrites=task.catch(()=>{});
     return task;
   }
 
-  return {read, write, loadSources, updateSources};
+  const readWorkspace = () => read('workspace-v2',null);
+  const writeWorkspace = workspace => write('workspace-v2',workspace);
+  const readProject = (projectId,key,fallback) => read(`project:${projectId}:${key}`,fallback);
+  const writeProject = (projectId,key,value) => write(`project:${projectId}:${key}`,value);
+  const clearProject = projectId => ['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses'].every(key=>remove(`project:${projectId}:${key}`));
+
+  return {read, write, remove, loadSources, updateSources, readWorkspace, writeWorkspace, readProject, writeProject, clearProject};
 }

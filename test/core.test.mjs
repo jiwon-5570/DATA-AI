@@ -6,6 +6,12 @@ import {joinEvidence} from '../public/research.js';
 import {escapeHtml} from '../public/core/ui.js';
 import {calculatePolicy, defaultVariables, parsePolicyRequest} from '../public/simulation.js';
 import {createPolicyDocx} from '../public/core/docx.js';
+import {createProfile, createProject, createWorkspaceState, addProject, projectsFor, sourcesForProject} from '../public/workspace/models.js';
+import {migrateLegacyWorkspace} from '../public/core/migration.js';
+import {parseRoute, projectRoute} from '../public/core/router.js';
+import {createSampleWorkspaceInstance} from '../public/samples/daegu-profile.js';
+import {profileRows} from '../public/analysis/profiling.js';
+import {createWorkspaceStorage} from '../public/core/storage.js';
 
 const source=(id, rows, extra={})=>({id,name:id,category:'테스트',provider:'테스트',sample:false,rows,...extra});
 
@@ -64,4 +70,49 @@ test('편집 가능한 Word Open XML 문서를 생성한다',async()=>{
   const bytes=new Uint8Array(await blob.arrayBuffer());
   assert.deepEqual([...bytes.slice(0,4)],[0x50,0x4b,0x03,0x04]);
   assert.ok(bytes.length>1000);
+});
+
+test('여러 프로필과 프로젝트의 참조 범위를 분리한다',()=>{
+  const a=createProfile({id:'profile-a'}),b=createProfile({id:'profile-b'});
+  let workspace=createWorkspaceState({profiles:[a,b]});
+  workspace=addProject(workspace,createProject(a.id,{id:'project-a',sourceIds:['shared','only-a']}));
+  workspace=addProject(workspace,createProject(b.id,{id:'project-b',sourceIds:['shared','only-b']}));
+  assert.deepEqual(projectsFor(workspace,a.id).map(item=>item.id),['project-a']);
+  assert.deepEqual(sourcesForProject([{id:'shared'},{id:'only-a'},{id:'only-b'}],workspace.projects[0]).map(item=>item.id),['shared','only-a']);
+});
+
+test('기존 작업공간 마이그레이션은 반복 실행해도 중복되지 않는다',()=>{
+  const first=migrateLegacyWorkspace({profile:{goal:'기존 목표'},savedPlans:[{id:'one',title:'기존 과제',ids:['source-1']}]});
+  const second=migrateLegacyWorkspace({workspace:first,profile:{goal:'무시됨'},savedPlans:[{id:'one',title:'기존 과제'}]});
+  assert.equal(second.version,2);assert.equal(second.profiles.length,1);assert.equal(second.projects.length,1);
+  assert.deepEqual(second.projects[0].sourceIds,['source-1']);
+});
+
+test('예시 프로필 인스턴스마다 독립 ID와 네 개 프로젝트를 만든다',()=>{
+  const first=createSampleWorkspaceInstance('a'),second=createSampleWorkspaceInstance('b');
+  assert.equal(first.projects.length,4);assert.notEqual(first.profile.id,second.profile.id);
+  assert.ok(first.projects.every(item=>item.profileId===first.profile.id));
+});
+
+test('워크스페이스 프로젝트 라우트를 안전하게 해석한다',()=>{
+  const hash=projectRoute('profile / 1','project / 1','workflow');
+  assert.deepEqual(parseRoute('#'+hash),{kind:'project',profileId:'profile / 1',projectId:'project / 1',section:'workflow'});
+  assert.equal(parseRoute('#workspace/missing/project').kind,'invalid');
+});
+
+test('범용 데이터 프로파일이 숫자·날짜·결측·중복을 계산한다',()=>{
+  const result=profileRows([{id:'a',value:'10',date:'2026-01-01'},{id:'a',value:'10',date:'2026-01-01'},{id:'b',value:'',date:'2026-02-01'}]);
+  assert.equal(result.rowCount,3);assert.equal(result.duplicates,1);assert.deepEqual(result.numericColumns,['value']);assert.deepEqual(result.dateColumns,['date']);
+  assert.equal(result.columns.find(item=>item.name==='value').missing,1);
+});
+
+test('브라우저 저장소가 프로필과 프로젝트별 값을 분리한다',async()=>{
+  const memory=new Map();
+  globalThis.localStorage={getItem:key=>memory.get(key)??null,setItem:(key,value)=>memory.set(key,value)};
+  const storage=createWorkspaceStorage({prefix:'test-'});
+  const a=await storage.updateSources([],()=>[{id:'a'}],'profile-a');
+  const b=await storage.updateSources([],()=>[{id:'b'}],'profile-b');
+  storage.writeProject('project-a','scenarios',[{id:'scenario-a'}]);storage.writeProject('project-b','scenarios',[{id:'scenario-b'}]);
+  assert.deepEqual(a,[{id:'a'}]);assert.deepEqual(b,[{id:'b'}]);
+  assert.equal(storage.readProject('project-a','scenarios',[])[0].id,'scenario-a');assert.equal(storage.readProject('project-b','scenarios',[])[0].id,'scenario-b');
 });

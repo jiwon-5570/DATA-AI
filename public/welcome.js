@@ -5,10 +5,10 @@ export const examples = [
 ];
 
 export const cityTwinProject = {
-  id:'city-twin-ai',
+  id:'sample-daegu-namgu',
   title:'CITY TWIN AI',
-  subtitle:'AI 기반 지자체 정책 시뮬레이션 및 행정 의사결정 지원 플랫폼',
-  description:'공무원이 지역 데이터를 종합 분석해 정책 시행 전 예상 효과와 잠재 문제를 검토하는 대구 남구 사례 프로젝트입니다.',
+  subtitle:'대구광역시 남구 · 공공행정',
+  description:'지역 데이터를 기반으로 행정 문제를 발견하고, AI와 함께 분석 및 정책 프로젝트를 발전시키는 공공행정 특화 워크스페이스입니다.',
   region:'대구광역시 남구'
 };
 
@@ -66,7 +66,7 @@ export function welcomeViews({escape, icon, action}) {
         <section class="welcome-paths" aria-label="탐색 방식">
           <article><span class="tile blue">${icon('search',20)}</span><div><h2>질문에서 시작</h2><p>필요한 데이터와 검증 방법을 정리해 조사 계획을 만듭니다.</p></div></article>
           <article><span class="tile teal">${icon('database',20)}</span><div><h2>보유 데이터에서 시작</h2><p>파일이나 API를 연결하고 현재 자료로 조사할 수 있는 과제를 찾습니다.</p></div></article>
-          <article><span class="tile violet">${icon('map',20)}</span><div><h2>CITY TWIN AI</h2><p>지역 데이터를 종합 분석해 정책 시행 전 예상 효과와 문제점을 시뮬레이션하는 공무원용 의사결정 지원 사례입니다.</p>${action('사례 체험하기','welcome-local')}</div></article>
+          <article><span class="tile violet">${icon('map',20)}</span><div><span class="badge violet">예시 프로필</span><h2>CITY TWIN AI</h2><small>대구광역시 남구 · 공공행정</small><p>지역 데이터를 기반으로 행정 문제를 발견하고, AI와 함께 분석 및 정책 프로젝트를 발전시키는 공공행정 특화 워크스페이스입니다.</p>${action('예시 프로필 보기','open-sample-profile')}</div></article>
         </section>
       </div>`;
   }
@@ -90,8 +90,8 @@ export function welcomeViews({escape, icon, action}) {
         <p>AI 데이터 스튜디오에서 만들거나 저장한 프로젝트를 선택하세요.</p>
         <button type="button" class="project-featured" data-project-id="${cityTwinProject.id}">
           <span class="project-featured-icon">${icon('city',25)}</span>
-          <span class="project-featured-copy"><span class="project-kicker">대구 남구 사례 · AI 데이터 스튜디오 프로젝트</span><strong>${cityTwinProject.title}</strong><small>${cityTwinProject.subtitle}</small><em>${cityTwinProject.description}</em></span>
-          <span class="project-open">프로젝트 열기 ${icon('chevron',14)}</span>
+          <span class="project-featured-copy"><span class="project-kicker">예시 프로필 · 공공행정 워크스페이스</span><strong>${cityTwinProject.title}</strong><small>${cityTwinProject.subtitle}</small><em>${cityTwinProject.description}</em></span>
+          <span class="project-open">예시 프로필 보기 ${icon('chevron',14)}</span>
         </button>
         ${choices?`<ul class="project-list">${choices}</ul>`:''}
         ${action('새 프로젝트 시작','welcome-discover',{primary:true})}

@@ -93,15 +93,18 @@ test('예시 프로필 인스턴스마다 독립 ID와 다섯 개 프로젝트�
   const first=createSampleWorkspaceInstance('a'),second=createSampleWorkspaceInstance('b');
   assert.equal(first.projects.length,5);assert.notEqual(first.profile.id,second.profile.id);
   assert.ok(first.projects.every(item=>item.profileId===first.profile.id));
-  assert.ok(first.projects.some(item=>item.templateId==='sample-budget-simulation'&&item.enabledModules.includes('budget')));
+  assert.ok(first.projects.some(item=>item.templateId==='sample-budget-simulation'&&item.enabledModules.includes('budget')&&item.enabledModules.includes('map')));
   const legacy={version:2,profiles:[{...first.profile,templateId:undefined}],projects:first.projects.filter(item=>item.templateId!=='sample-budget-simulation')};
   assert.equal(syncSampleProjects(legacy).projects.length,5);
+  const outdated={version:2,profiles:[first.profile],projects:first.projects.map(item=>item.templateId==='sample-budget-simulation'?{...item,enabledModules:item.enabledModules.filter(module=>module!=='map')}:item)};
+  assert.ok(syncSampleProjects(outdated).projects.find(item=>item.templateId==='sample-budget-simulation').enabledModules.includes('map'));
 });
 
 test('워크스페이스 프로젝트 라우트를 안전하게 해석한다',()=>{
   const hash=projectRoute('profile / 1','project / 1','workflow');
   assert.deepEqual(parseRoute('#'+hash),{kind:'project',profileId:'profile / 1',projectId:'project / 1',section:'workflow'});
   assert.equal(parseRoute('#'+projectRoute('profile','project','budget')).section,'budget');
+  assert.equal(parseRoute('#'+projectRoute('profile','project','geography')).section,'geography');
   assert.equal(parseRoute('#workspace/missing/project').kind,'invalid');
 });
 

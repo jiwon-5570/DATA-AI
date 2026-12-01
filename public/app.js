@@ -168,7 +168,7 @@ function syncRoute() {
     state.activeProfileId=profile.id;state.activeProjectId=project?.id??null;state.profile=profile;
     persistWorkspace({...state.workspace,activeProfileId:profile.id,activeProjectId:project?.id??null});
     const workspacePages={home:'workspace-home',data:'data',discover:'discover',assistant:'ai'};
-    const projectPages={overview:'project-overview',dashboard:'dashboard',data:'data',workflow:'research',chat:'ai',simulation:'simulation',budget:'budget',reports:'reports'};
+    const projectPages={overview:'project-overview',dashboard:'dashboard',data:'data',workflow:'research',geography:'geography',chat:'ai',simulation:'simulation',budget:'budget',reports:'reports'};
     state.page=parsed.kind==='project'?projectPages[parsed.section]:workspacePages[parsed.section];
     state.detail=null;state.planContext=null;loadProjectState();render();
     if (scopeChanged) {state.sources=[];void loadProfileSources(profile.id);}
@@ -210,14 +210,14 @@ function renderShell() {
     ['홈',workspaceRoute(profile.id,'home'),'home','workspace-home'],['AI 어시스턴트',workspaceRoute(profile.id,'assistant'),'ai','ai'],
     ['데이터 보관함',workspaceRoute(profile.id,'data'),'database','data'],['AI 데이터 탐색',workspaceRoute(profile.id,'discover'),'search','discover']
   ]:[];
-  const projectLinks=project?[['개요','overview','layers','project-overview'],['대시보드','dashboard','dashboard','dashboard'],['프로젝트 데이터','data','database','data'],['분석 워크플로우','workflow','layers','research'],['AI 대화','chat','ai','ai'],['시뮬레이션','simulation','sim','simulation'],['예산 최적화','budget','chart','budget'],['보고서','reports','report','reports']]:[];
+  const projectLinks=project?[['개요','overview','layers','project-overview',''],['대시보드','dashboard','dashboard','dashboard','dashboard'],['프로젝트 데이터','data','database','data','data'],['분석 워크플로우','workflow','layers','research','workflow'],['지도 분석','geography','map','geography','map'],['AI 대화','chat','ai','ai',''],['정책 시뮬레이션','simulation','sim','simulation','simulation'],['예산 최적화','budget','chart','budget','budget'],['보고서','reports','report','reports','reports']]:[];
   const sideSection=(id,label,body,extra='')=>{
     const open=state.sidebarSections?.[id]!==false;
     return `<section class="side-section ${open?'is-open':''}" data-side-section="${id}"><div class="side-section-head"><button type="button" class="side-section-toggle" data-action="sidebar-section" data-section="${id}" aria-expanded="${open}" aria-controls="side-section-${id}"><span>${label}</span>${icon('chevron',13)}</button>${extra}</div><div class="side-section-body" id="side-section-${id}">${body}</div></section>`;
   };
   const commonNav=`<nav aria-label="공통 메뉴">${common.map(([label,href,glyph,page])=>`<a href="#${href}" ${state.page===page&&!project?'aria-current="page"':''}>${icon(glyph,19)}<span class="side-label">${label}</span></a>`).join('')}</nav>`;
   const projectsNav=`<nav class="side-projects" aria-label="프로젝트 목록">${profileProjects.map(item=>`<a href="#${projectRoute(profile.id,item.id,'overview')}" ${item.id===project?.id?'aria-current="page"':''}>${icon(item.favorite?'star':'layers',17)}<span class="side-label">${escape(item.title)}</span></a>`).join('')||'<span class="side-label side-empty">프로젝트가 없습니다.</span>'}</nav>`;
-  const currentNav=project?`<nav aria-label="현재 프로젝트 메뉴">${projectLinks.filter(([,, ,page])=>!['simulation','budget'].includes(page)||project.enabledModules.includes(page)).map(([label,section,glyph,page])=>`<a href="#${projectRoute(profile.id,project.id,section)}" ${state.page===page?'aria-current="page"':''}>${icon(glyph,19)}<span class="side-label">${label}</span></a>`).join('')}</nav>`:'';
+  const currentNav=project?`<nav aria-label="현재 프로젝트 메뉴">${projectLinks.filter(([,,,,module])=>!module||project.enabledModules.includes(module)).map(([label,section,glyph,page])=>`<a href="#${projectRoute(profile.id,project.id,section)}" ${state.page===page?'aria-current="page"':''}>${icon(glyph,19)}<span class="side-label">${label}</span></a>`).join('')}</nav>`:'';
   $('#sidebar').innerHTML = `<a class="brand" href="#${profile?workspaceRoute(profile.id):'projects'}" aria-label="${workspaceTitle}"><div class="brand-icon">${icon('city',27)}</div><div class="side-label"><b>${workspaceTitle}</b><span>${profileName}${profile?.type==='sample'?' · 예시 프로필':''}</span></div></a>
     <div class="side-scroll">${sideSection('common','공통',commonNav)}${sideSection('projects','프로젝트',projectsNav,'<button type="button" class="side-project-add" data-action="project-new" aria-label="새 프로젝트 생성">＋</button>')}${project?sideSection('current','현재 프로젝트',currentNav):''}</div>
     <div class="side-footer"><div class="workspace-tag"><div class="workspace-icon">${icon(profile?.type==='sample'?'map':'users',18)}</div><div class="side-label"><strong>${profileName}</strong><span>${project?escape(project.title):'프로필 워크스페이스'}</span></div></div><button type="button" class="collapse" data-action="collapse" aria-label="${state.collapsed?'사이드바 펼치기':'사이드바 접기'}">${icon('collapse',19)}<span class="side-label">사이드바 접기</span></button><a class="side-label side-home-link" href="#home">홈으로 돌아가기</a></div>`;
@@ -234,6 +234,12 @@ function sourcePicker() {
 }
 
 function projectContext() {
+  const project=activeProject();
+  if (project) return `<section class="project-context" aria-label="현재 프로젝트 정보">
+    <div class="project-context-mark">${icon('layers',21)}</div>
+    <div><span>현재 프로젝트</span><strong>${escape(project.title)}</strong><p>${escape(project.objective||project.description||'프로젝트 데이터와 분석 기능을 한 범위에서 사용합니다.')}</p></div>
+    ${badge(project.status==='active'?'진행 중':'계획 중',project.status==='active'?'teal':'blue')}
+  </section>`;
   return `<section class="project-context" aria-label="프로젝트 정보">
     <div class="project-context-mark">${icon('city',21)}</div>
     <div><span>AI 데이터 스튜디오에서 만든 대구 남구 사례 프로젝트</span><strong>${cityTwinProject.title}</strong><p>${cityTwinProject.subtitle}</p></div>
@@ -803,7 +809,19 @@ function projectWorkflow() {
   const project=activeProject();
   const defaults=['문제 발견','목표 구체화','데이터 확보','데이터 전처리','데이터 결합','가설 설정','분석','원인 발견','해결방안 도출','검증','결과물'];
   const nodes=storage.readProject(project.id,'workflow',defaults.map((title,index)=>({id:`node-${index+1}`,title,status:index===0?'진행 중':'시작 전'})));
-  return `${heading('분석 워크플로우',project.title+'의 진행 과정과 의존 관계를 관리합니다.',action('단계 추가','workflow-add',{primary:true}))}<div class="workflow-board">${nodes.map((node,index)=>`<article class="workflow-node"><span>${String(index+1).padStart(2,'0')}</span><div><h3>${escape(node.title)}</h3><p>${escape(node.description||'목적, 메모, 관련 데이터와 분석 결과를 이 단계에 기록합니다.')}</p><small>${escape(node.status)}</small></div></article>`).join('')}</div>`;
+  const href=section=>`#${projectRoute(activeProfile().id,project.id,section)}`;
+  const tools=[
+    ['data','database','프로젝트 데이터','연결 자료의 구조와 품질을 확인합니다.','data'],
+    ['geography','map','지도 분석','행정동별 지표와 우선 검토 지역을 살펴봅니다.','map'],
+    ['simulation','sim','정책 시뮬레이션','정책 시행 전 효과와 비용을 비교합니다.','simulation'],
+    ['budget','chart','예산 최적화','한정된 예산의 배분 대안을 계산합니다.','budget'],
+    ['reports','report','보고서','분석과 시나리오 결과를 정리합니다.','reports']
+  ].filter(([,,,,module])=>project.enabledModules.includes(module));
+  return `${heading('분석 워크플로우',project.title+'의 지도, 데이터, 정책 분석과 진행 단계를 한곳에서 관리합니다.',action('단계 추가','workflow-add',{primary:true}))}
+    ${projectContext()}
+    <nav class="workflow-tool-grid" aria-label="프로젝트 분석 기능">${tools.map(([section,glyph,title,detail])=>`<a class="workflow-tool" href="${href(section)}"><span class="tile blue">${icon(glyph,19)}</span><span><strong>${title}</strong><small>${detail}</small></span>${icon('chevron',15)}</a>`).join('')}</nav>
+    ${project.enabledModules.includes('map')?`<section class="workflow-map-block"><div class="card-head workflow-map-head"><div><h2>프로젝트 지도</h2><p>이 프로젝트에 연결된 데이터만 사용해 지표와 우선지역을 표시합니다.</p></div><a class="btn" href="${href('geography')}">${icon('map',17)} 지도 분석 전체 열기</a></div>${mapping()}</section>`:''}
+    <section class="workflow-steps"><div class="card-head"><div><h2>진행 단계</h2><p>분석의 근거와 다음 작업을 단계별로 기록합니다.</p></div></div><div class="workflow-board">${nodes.map((node,index)=>`<article class="workflow-node"><span>${String(index+1).padStart(2,'0')}</span><div><h3>${escape(node.title)}</h3><p>${escape(node.description||'목적, 메모, 관련 데이터와 분석 결과를 이 단계에 기록합니다.')}</p><small>${escape(node.status)}</small></div></article>`).join('')}</div></section>`;
 }
 
 function workspaceMissing() {

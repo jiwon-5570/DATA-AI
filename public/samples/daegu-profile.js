@@ -21,7 +21,7 @@ const project = (id,title,description,objective,domain,sourceIds=[],enabledModul
 export const sampleProjectTemplates = Object.freeze([
   project('sample-population-response','지역 인구 감소 대응','지역별·연령별 인구 변화를 살피고 청년 유출 대응에 필요한 자료와 정책을 검토합니다.','인구 감소의 양상과 원인을 확인하고 검증 가능한 대응 과제를 설계합니다.','public-policy',['sample-pop'],['dashboard','data','workflow','map','reports']),
   project('sample-welfare-blindspots','고령층 복지 사각지대 분석','고령인구, 돌봄 공백, 복지시설 접근성과 폭염 쉼터 취약지역을 함께 검토합니다.','복지·돌봄 복합 취약지역을 찾고 시설 확충 대안을 시뮬레이션합니다.','public-policy',['sample-pop','sample-heat','sample-care'],['dashboard','data','workflow','map','simulation','reports']),
-  project('sample-budget-simulation','정책 예산 시뮬레이션','가용 예산과 정책 우선순위를 바탕으로 분야별 배분안과 정책 시나리오를 비교합니다.','제한된 예산 안에서 실행 가능한 정책 조합과 우선 배분안을 검토합니다.','public-policy',['sample-pop','sample-heat','sample-care'],['dashboard','data','workflow','simulation','budget','reports']),
+  project('sample-budget-simulation','정책 예산 시뮬레이션','가용 예산과 정책 우선순위를 바탕으로 분야별 배분안과 정책 시나리오를 비교합니다.','제한된 예산 안에서 실행 가능한 정책 조합과 우선 배분안을 검토합니다.','public-policy',['sample-pop','sample-heat','sample-care'],['dashboard','data','workflow','map','simulation','budget','reports']),
   project('sample-local-commerce','골목상권 활성화','상권·유동인구·소비·매출 데이터의 확보 계획부터 시작하는 프로젝트입니다.','검증 가능한 상권 데이터를 확보해 지역경제 활성화 방안을 검토합니다.','business',[],['dashboard','data','workflow','reports']),
   project('sample-urban-safety','도시 안전 위험지역 분석','재난·안전 데이터의 확보 계획과 위험지역 분석 워크플로우를 제공합니다.','공간 안전 데이터를 확보해 예방 및 대응 정책의 근거를 만듭니다.','public-policy',[],['dashboard','data','workflow','map','simulation','reports'])
 ]);
@@ -39,7 +39,15 @@ export function syncSampleProjects(workspace) {
   for (const profile of workspace.profiles.filter(item=>item.type==='sample'&&(item.templateId===sampleProfileTemplate.id||item.id.startsWith(`${sampleProfileTemplate.id}-`)||item.workspaceName==='CITY TWIN AI'))) {
     const instanceId=String(profile.ownerScope||'').replace(/^guest:/,'')||profile.id.replace(`${sampleProfileTemplate.id}-`,'');
     for (const template of createSampleWorkspaceInstance(instanceId).projects) {
-      if (projects.some(item=>item.profileId===profile.id&&(item.templateId===template.templateId||item.id===template.id||item.id.startsWith(`${template.templateId}-`)))) continue;
+      const existingIndex=projects.findIndex(item=>item.profileId===profile.id&&(item.templateId===template.templateId||item.id===template.id||item.id.startsWith(`${template.templateId}-`)));
+      if (existingIndex>=0) {
+        const existing=projects[existingIndex];
+        const enabledModules=[...new Set([...(existing.enabledModules||[]),...template.enabledModules])];
+        if (enabledModules.length!==(existing.enabledModules||[]).length) {
+          projects[existingIndex]={...existing,enabledModules};changed=true;
+        }
+        continue;
+      }
       projects.push({...template,profileId:profile.id});changed=true;
     }
   }

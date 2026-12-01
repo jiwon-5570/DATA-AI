@@ -128,8 +128,9 @@ export function welcomeViews({escape, icon, action}) {
         </form>
       </section>`;
   }
-  function profileView(profile) {
+  function profileView(profile,assistant={enabled:true,creditLabel:'∞ 무제한'}) {
     return `<div class="page-head"><div><h1>마이페이지</h1><p>작업공간에 사용할 초기 설정을 확인하고 수정할 수 있어요.</p></div><a class="btn primary" href="#setup">${profile?'초기 설정 수정':'초기 설정 시작'}</a></div>
+      <section class="card assistant-preferences"><div><span class="tile violet">${icon('ai',20)}</span><div><h2>AI Chat</h2><p>모든 작업 화면에서 데이터, 데이터 통합과 다음 작업을 이어서 질문할 수 있어요.</p></div></div><label class="assistant-toggle"><input id="assistant-enabled" type="checkbox" ${assistant.enabled?'checked':''}><span>오른쪽 아래 챗 버튼 표시</span></label><div class="assistant-credit"><span>AI 코인</span><strong>${escape(assistant.creditLabel)}</strong><small>테스트 기간에는 사용량과 관계없이 차감되지 않습니다.</small></div></section>
       ${profile?`<div class="card welcome-profile"><dl class="welcome-summary">${summary(profile).map(([label,value])=>`<div><dt>${label}</dt><dd>${escape(value||'미설정')}</dd></div>`).join('')}</dl></div>`:''}`;
   }
   function dashboardIntro(profile) {

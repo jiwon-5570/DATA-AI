@@ -12,6 +12,7 @@ import {parseRoute, workspaceRoute, projectRoute} from './core/router.js';
 import {addProfile, addProject, createProfile, createProject, projectsFor, updateProject} from './workspace/models.js';
 import {createSampleWorkspaceInstance, syncSampleProjects} from './samples/daegu-profile.js';
 import {profileRows} from './analysis/profiling.js';
+import {applyCreditUsage, createCreditWallet, creditLabel} from './core/credits.js';
 const nav = {
   'workspace-home':['워크스페이스 홈','home'], 'project-overview':['프로젝트 개요','layers'], 'workspace-missing':['워크스페이스 오류','search'],
   dashboard:['통합 대시보드','dashboard'], data:['데이터 관리센터','database'],
@@ -31,6 +32,9 @@ const savedScenarios=read('scenarios',[]).map(item=>item?.budget>0&&item.budget<
   ...item,budget:item.budget*1000000,spend:item.spend*1000000
 }:item);
 const savedStudio=read('simulation-studio',null);
+const assistantPreferences=read('assistant-preferences',{enabled:true});
+const assistantConversations=read('assistant-conversations',{});
+const assistantWallet=createCreditWallet(read('assistant-wallet',{}));
 
 const state = {
   page:'dashboard', collapsed: read('collapsed',false), sidebarSections:read('sidebar-sections',{common:true,projects:true,current:true}), sources:read('sources', []), scenarios:savedScenarios,
@@ -42,7 +46,8 @@ const state = {
   discovery:{mode:'problem',question:'',ids:new Set(),busy:false,plans:[],joins:[],error:'',fallback:false},
   config:{claudeReady:false,naverId:'',signedIn:false},
   workspace, activeProfileId:workspace.activeProfileId, activeProjectId:workspace.activeProjectId,
-  profile:workspace.profiles.find(item=>item.id===workspace.activeProfileId)??read('profile',null), creatingProfile:false, setup:{step:0,draft:{}}, demo:{question:'',busy:false,result:null,engine:'',local:false}
+  profile:workspace.profiles.find(item=>item.id===workspace.activeProfileId)??read('profile',null), creatingProfile:false, setup:{step:0,draft:{}}, demo:{question:'',busy:false,result:null,engine:'',local:false},
+  assistant:{open:false,busy:false,preferences:{enabled:assistantPreferences?.enabled!==false},conversations:assistantConversations&&typeof assistantConversations==='object'?assistantConversations:{},wallet:assistantWallet}
 };
 const activeProfile = () => state.workspace.profiles.find(item=>item.id===state.activeProfileId)??null;
 const activeProject = () => state.workspace.projects.find(item=>item.id===state.activeProjectId&&item.profileId===state.activeProfileId)??null;
@@ -90,6 +95,47 @@ function toast(message) {
   node.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>node.hidden=true,4500);
+}
+
+const assistantScope = () => activeProfile()?.id||'guest';
+const assistantMessages = () => Array.isArray(state.assistant.conversations[assistantScope()])?state.assistant.conversations[assistantScope()]:[];
+function persistAssistantMessages(messages) {
+  state.assistant.conversations={...state.assistant.conversations,[assistantScope()]:messages.slice(-40)};
+  write('assistant-conversations',state.assistant.conversations);
+}
+function localAssistantReply(question) {
+  const available=scopedSources(),project=activeProject(),names=available.map(source=>source.name);
+  if (/통합|결합|연결|join/i.test(question)) {
+    if (available.length<2) return `현재 범위에는 데이터가 ${available.length}개 있어 통합 후보를 비교하려면 데이터가 하나 더 필요합니다. 데이터 보관함에서 자료를 추가한 뒤 공통 식별 열, 기준 시점과 단위를 확인해 주세요.`;
+    const joins=inspectJoins(available),best=joins.sort((a,b)=>b.count-a.count)[0];
+    return best?`${available.length}개 데이터 중 「${available.find(item=>item.id===best.leftId)?.name||best.leftId}」와 「${available.find(item=>item.id===best.rightId)?.name||best.rightId}」에서 ${best.a} ↔ ${best.b} 결합 후보가 확인됩니다. 일치 범위 ${best.count}건을 먼저 검토하고, 중복 키·누락 값·기준 시점이 같은지 확인한 뒤 통합하는 것이 안전합니다.`:`${names.join(', ')} 자료가 연결돼 있습니다. 자동으로 확정할 공통 키는 아직 확인되지 않았습니다. 지역명·기관 ID·날짜처럼 의미가 같은 열을 매핑하고 중복과 누락을 점검해 주세요.`;
+  }
+  if (/데이터|자료|컬럼|열|품질/i.test(question)) return available.length?`현재 ${project?'「'+project.title+'」 프로젝트':'워크스페이스'} 범위에 ${available.length}개 데이터가 있습니다: ${names.join(', ')}. 다음 단계는 각 자료의 식별 열, 기준일, 단위, 결측값과 중복을 확인하는 것입니다.`:'현재 범위에 연결된 데이터가 없습니다. 데이터 보관함에서 파일·API·직접 입력 자료를 등록한 뒤 구조와 품질을 먼저 확인해 주세요.';
+  if (/다음|작업|해야|순서|워크플로/i.test(question)) return project?`「${project.title}」의 다음 작업으로 ① 목표와 판단 지표 확인 ② 연결 데이터의 품질·결합 키 점검 ③ 분석 가설과 비교 기준 설정 ④ 결과 검증 및 보고서 정리를 권합니다.`:'먼저 해결할 목표를 한 문장으로 정리하고, 필요한 데이터와 보유 데이터를 비교한 뒤 새 프로젝트를 만들어 분석 워크플로우를 진행해 주세요.';
+  return `${project?'현재 「'+project.title+'」 프로젝트와 연결 데이터 문맥으로 답변하고 있습니다.':'현재 워크스페이스 문맥으로 답변하고 있습니다.'} 데이터 현황, 데이터 통합 방법 또는 다음 작업을 구체적으로 질문해 주세요. 확인되지 않은 수치나 분석 결과는 만들어내지 않습니다.`;
+}
+function renderFloatingAssistant() {
+  const host=$('#floating-assistant');
+  if (!host) return;
+  if (!state.assistant.preferences.enabled||welcomePages.includes(state.page)||!activeProfile()) {host.innerHTML='';return;}
+  const messages=assistantMessages(),walletLabel=creditLabel(state.assistant.wallet);
+  host.innerHTML=`${state.assistant.open?`<aside class="floating-chat" aria-label="AI Chat"><header><div><span class="floating-chat-mark">${icon('ai',21)}</span><div><strong>AI Chat</strong><small>${escape(activeProject()?.title||activeProfile().workspaceName)}</small></div></div><button type="button" data-action="assistant-close" aria-label="AI Chat 닫기">×</button></header><div class="floating-chat-credit"><span>AI 코인</span><strong>${escape(walletLabel)}</strong></div><div class="floating-chat-messages" aria-live="polite">${messages.length?messages.map(message=>`<article class="${message.role}"><span>${message.role==='user'?'나':'AI'}</span><p>${escape(message.text)}</p></article>`).join(''):`<div class="floating-chat-empty">${icon('ai',24)}<strong>무엇을 도와드릴까요?</strong><p>데이터 현황, 통합 방법이나 다음 작업을 물어보세요.</p></div>`}${state.assistant.busy?'<article class="assistant"><span>AI</span><p class="chat-thinking">답변을 준비하고 있어요…</p></article>':''}</div><form id="floating-assistant-form"><textarea name="question" rows="2" maxlength="1000" required placeholder="데이터나 작업에 대해 질문하세요" ${state.assistant.busy?'disabled':''}></textarea><button type="submit" aria-label="질문 보내기" ${state.assistant.busy?'disabled':''}>${icon('chevron',18)}</button></form><footer>AI는 실수할 수 있어요. 중요한 결과는 데이터로 검증하세요.</footer></aside>`:''}<button type="button" class="floating-chat-button" data-action="assistant-open" aria-label="AI Chat 열기" aria-expanded="${state.assistant.open}">${icon('ai',27)}<span class="floating-chat-status"></span></button>`;
+  const list=host.querySelector('.floating-chat-messages');
+  if (list) list.scrollTop=list.scrollHeight;
+}
+async function sendAssistantQuestion(question) {
+  const previous=assistantMessages(),userMessage={role:'user',text:question,at:new Date().toISOString()};
+  persistAssistantMessages([...previous,userMessage]);state.assistant.busy=true;renderFloatingAssistant();
+  let answer,usage={};
+  if (state.config.claudeReady) {
+    try {
+      const context={profile:activeProfile(),project:activeProject(),page:nav[state.page]?.[0]||state.page,sources:scopedSources().slice(0,8).map(source=>({name:source.name,provider:source.provider,rows:source.rows.length,columns:columns(source.rows).map(item=>item.key).slice(0,30)})),history:previous.slice(-8).map(({role,text})=>({role,text}))};
+      const response=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({question,context})});
+      const output=await response.json();answer=response.ok&&output.answer?output.answer:(output.error||'AI 응답을 받지 못했습니다.');usage=output.usage||{};
+    } catch {answer='AI 연결이 지연되어 로컬 데이터 안내로 답변합니다.\n\n'+localAssistantReply(question);}
+  } else answer=localAssistantReply(question);
+  state.assistant.wallet=applyCreditUsage(state.assistant.wallet,usage);write('assistant-wallet',state.assistant.wallet);
+  persistAssistantMessages([...assistantMessages(),{role:'assistant',text:answer,at:new Date().toISOString(),usage}]);state.assistant.busy=false;renderFloatingAssistant();
 }
 
 function selectInput(input) {
@@ -777,6 +823,7 @@ function render() {
       setup: () => welcome.setup(state.setup.draft,state.setup.step,Boolean(state.profile)&&!state.creatingProfile)
     };
     $('#main').innerHTML=views[state.page]();
+    renderFloatingAssistant();
     return;
   }
   renderShell();
@@ -785,7 +832,7 @@ function render() {
   const pages={'workspace-home':workspaceHome,'project-overview':projectOverview,'workspace-missing':workspaceMissing,
     dashboard:()=>activeProject()&&activeProfile()?.type!=='sample'?projectOverview():welcome.dashboardIntro(state.profile)+dashboard(plan,metrics),data:dataHub,geography,simulation,budget:budgetOptimization,
     blindspots:blindspotPage,discover:discoveryPage,research:()=>activeProject()?projectWorkflow():researchPage(),ai:aiWorkspace,comparison:comparisonPage,reports,performance:performancePage,
-    profile:()=>welcome.profileView(state.profile)};
+    profile:()=>welcome.profileView(state.profile,{enabled:state.assistant.preferences.enabled,creditLabel:creditLabel(state.assistant.wallet)})};
   if (!Object.hasOwn(topicOptions(),state.topic)) state.topic='aging';
   $('#main').innerHTML=pages[state.page]();
   if ($('#map')) mountMap($('#map'),rows(),state.topic,current()?.name,chooseDistrict,state.config.naverId,topicInfo(),state.input);
@@ -794,6 +841,7 @@ function render() {
     mountMap($('#task-map'),mapped,plan.topic,selected,chooseDashboardDistrict,state.config.naverId,topic,mode);
   }
   if ($('#simulation-map')) mountMap($('#simulation-map'),rows(),state.topic,current()?.name,chooseDistrict,state.config.naverId,topicInfo(),state.input);
+  renderFloatingAssistant();
 }
 function chooseDashboardDistrict(name) {
   state.dashboardDistrict=name;
@@ -982,6 +1030,8 @@ document.addEventListener('click',event=>{
   }
   const {action:act,topic,selectDistrict,filter,source,report,method,welcomeExample,section:sidebarSection}=item.dataset;
   const {studioLoad,studioClone,studioDelete,kpi}=item.dataset;
+  if (act==='assistant-open') {state.assistant.open=true;renderFloatingAssistant();$('#floating-assistant textarea')?.focus();return;}
+  if (act==='assistant-close') {state.assistant.open=false;renderFloatingAssistant();return;}
   if (act==='open-sample-profile') {void openSampleProfile();return;}
   if (act==='sample-reset') {if(confirm('이 체험에서 변경한 데이터와 프로젝트를 초기 상태로 되돌릴까요?')) void openSampleProfile(true);return;}
   if (act==='profile-new') {state.creatingProfile=true;state.setup={step:0,draft:{}};route('setup');return;}
@@ -1212,6 +1262,11 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   const element=event.target;
+  if (element.id==='assistant-enabled') {
+    state.assistant.preferences={...state.assistant.preferences,enabled:element.checked};
+    if (!element.checked) state.assistant.open=false;
+    write('assistant-preferences',state.assistant.preferences);render();toast(element.checked?'AI Chat 버튼을 표시합니다.':'AI Chat 버튼을 숨겼습니다.');return;
+  }
   if (element.matches('#studio-variables select[name="policyType"]')) {
     state.studio.type=element.value;state.studio.variables=defaultVariables(element.value);state.studio.result=null;state.studio.scenarioName=policyModules[element.value].title;saveStudio();render();return;
   }
@@ -1262,6 +1317,12 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
+  if (form.id==='floating-assistant-form') {
+    event.preventDefault();
+    const question=String(new FormData(form).get('question')).trim();
+    if (!question||state.assistant.busy) return;
+    form.reset();void sendAssistantQuestion(question);return;
+  }
   if (form.id==='project-create-form') {
     event.preventDefault();
     const data=new FormData(form),profile=activeProfile();

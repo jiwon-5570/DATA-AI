@@ -12,6 +12,7 @@ import {parseRoute, projectRoute} from '../public/core/router.js';
 import {createSampleWorkspaceInstance, syncSampleProjects} from '../public/samples/daegu-profile.js';
 import {profileRows} from '../public/analysis/profiling.js';
 import {createWorkspaceStorage} from '../public/core/storage.js';
+import {applyCreditUsage, coinsForUsage, createCreditWallet, creditLabel} from '../public/core/credits.js';
 
 const source=(id, rows, extra={})=>({id,name:id,category:'테스트',provider:'테스트',sample:false,rows,...extra});
 
@@ -119,4 +120,12 @@ test('브라우저 저장소가 프로필과 프로젝트별 값을 분리한다
   storage.writeProject('project-a','scenarios',[{id:'scenario-a'}]);storage.writeProject('project-b','scenarios',[{id:'scenario-b'}]);
   assert.deepEqual(a,[{id:'a'}]);assert.deepEqual(b,[{id:'b'}]);
   assert.equal(storage.readProject('project-a','scenarios',[])[0].id,'scenario-a');assert.equal(storage.readProject('project-b','scenarios',[])[0].id,'scenario-b');
+});
+
+test('AI 코인은 테스트 모드에서 사용량을 기록하면서 무제한을 유지한다',()=>{
+  const wallet=applyCreditUsage(createCreditWallet(),{input_tokens:750,output_tokens:400});
+  assert.equal(coinsForUsage({input_tokens:750,output_tokens:400}),2);
+  assert.equal(wallet.balance,null);assert.equal(wallet.consumedCoins,2);
+  assert.equal(wallet.inputTokens,750);assert.equal(wallet.outputTokens,400);
+  assert.equal(creditLabel(wallet),'∞ 무제한');
 });

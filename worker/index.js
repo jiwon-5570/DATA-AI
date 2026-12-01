@@ -66,7 +66,7 @@ async function askClaude(env, system, input, maxTokens) {
     }
     const payload = await response.json();
     const answer = payload.content?.filter(part => part.type === 'text').map(part => part.text).join('\n').trim();
-    return answer ? {answer} : {error: 'Claude가 텍스트 응답을 반환하지 않았습니다.'};
+    return answer ? {answer,usage:{input_tokens:Number(payload.usage?.input_tokens)||0,output_tokens:Number(payload.usage?.output_tokens)||0}} : {error: 'Claude가 텍스트 응답을 반환하지 않았습니다.'};
   } catch {
     return {error: 'Claude 연결이 지연되었습니다. 잠시 후 다시 시도해 주세요.'};
   }

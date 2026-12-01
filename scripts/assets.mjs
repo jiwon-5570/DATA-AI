@@ -6,6 +6,7 @@ export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': [
   '/simulation.js': ['simulation.js', 'text/javascript'], '/core/docx.js': ['core/docx.js', 'text/javascript'],
   '/core/ui.js': ['core/ui.js', 'text/javascript'], '/core/storage.js': ['core/storage.js', 'text/javascript'],
   '/core/router.js': ['core/router.js', 'text/javascript'], '/core/migration.js': ['core/migration.js', 'text/javascript'],
+  '/core/credits.js': ['core/credits.js', 'text/javascript'],
   '/workspace/models.js': ['workspace/models.js', 'text/javascript'], '/samples/daegu-profile.js': ['samples/daegu-profile.js', 'text/javascript'],
   '/analysis/profiling.js': ['analysis/profiling.js', 'text/javascript']};
 

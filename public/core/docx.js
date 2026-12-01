@@ -1,0 +1,48 @@
+const encoder=new TextEncoder();
+const escapeXml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+
+function crc32(bytes) {
+  let crc=0xffffffff;
+  for (const byte of bytes) {
+    crc^=byte;
+    for (let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  return (crc^0xffffffff)>>>0;
+}
+const u16=value=>new Uint8Array([value&255,(value>>>8)&255]);
+const u32=value=>new Uint8Array([value&255,(value>>>8)&255,(value>>>16)&255,(value>>>24)&255]);
+const join=parts=>{const size=parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(size);let offset=0;for(const part of parts){out.set(part,offset);offset+=part.length;}return out;};
+
+function zip(files) {
+  const local=[],central=[];let offset=0;
+  for (const [name,content] of Object.entries(files)) {
+    const filename=encoder.encode(name),data=encoder.encode(content),crc=crc32(data);
+    const header=join([u32(0x04034b50),u16(20),u16(0),u16(0),u16(0),u16(0),u32(crc),u32(data.length),u32(data.length),u16(filename.length),u16(0),filename]);
+    local.push(header,data);
+    central.push(join([u32(0x02014b50),u16(20),u16(20),u16(0),u16(0),u16(0),u16(0),u32(crc),u32(data.length),u32(data.length),u16(filename.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(offset),filename]));
+    offset+=header.length+data.length;
+  }
+  const directory=join(central),body=join(local);
+  return new Blob([body,directory,join([u32(0x06054b50),u16(0),u16(0),u16(central.length),u16(central.length),u32(directory.length),u32(body.length),u16(0)])],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+}
+
+const paragraph=(text,style='')=>`<w:p>${style?`<w:pPr><w:pStyle w:val="${style}"/></w:pPr>`:''}<w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+const table=rows=>`<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr>${rows.map(row=>`<w:tr>${row.map(cell=>`<w:tc><w:p><w:r><w:t>${escapeXml(cell)}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`;
+
+export function createPolicyDocx({title,region,module,variables,result,sources,scenarioName}) {
+  const money=value=>new Intl.NumberFormat('ko-KR').format(value)+'원';
+  const document=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    ${paragraph('CITY TWIN AI','Title')}${paragraph(title,'Title')}${paragraph(`${region} · ${scenarioName}`)}${paragraph('정책 시뮬레이션 보고서','Subtitle')}
+    ${paragraph('1. 사업 개요','Heading1')}${paragraph(`정책 분야: ${module.label}`)}${paragraph(`분석 일시: ${new Date(result.calculatedAt).toLocaleString('ko-KR')}`)}
+    ${paragraph('2. 정책 변수','Heading1')}${table(module.fields.map(([key,label,unit])=>[label,new Intl.NumberFormat('ko-KR').format(variables[key])+unit]))}
+    ${paragraph('3. 예산 편성안 및 산출 근거','Heading1')}${table([['항목','산출식','금액'],['초기 설치비',`${variables.units} × ${money(variables.installCost)}`,money(result.installation)],['전체 운영비',`${variables.units} × ${money(variables.operatingCost)} × ${variables.years}`,money(result.operations)],['총 사업비','설치비 + 운영비',money(result.total)],['잔여 예산','가용 예산 - 총 사업비',money(result.remaining)]])}
+    ${paragraph('4. 정책 시행 전후 예상 결과','Heading1')}${table([['지표','시행 전','시행 후 예상','변화'],['서비스 접근률',result.before.toFixed(1)+'%',result.after.toFixed(1)+'%',result.change.toFixed(1)+'%p'],[module.beneficiaryLabel,'-',new Intl.NumberFormat('ko-KR').format(result.beneficiaries)+'명','시나리오 추정']])}
+    ${paragraph('5. 사용 데이터','Heading1')}${sources.length?sources.map(source=>paragraph(`${source.name} · ${source.provider} · ${source.rows.length}행`)).join(''):paragraph('연결된 데이터 없음')}
+    ${paragraph('6. 분석 방법 및 한계','Heading1')}${paragraph(result.method)}${paragraph('본 결과는 사용자 입력 조건과 연결 데이터에 따른 시나리오 결과이며 실제 정책 효과를 보장하지 않습니다. 시설 위치, 도로망 접근성, 법적 제약 및 공식 단가는 별도 검증이 필요합니다.')}
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`;
+  return zip({
+    '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    'word/document.xml':document
+  });
+}

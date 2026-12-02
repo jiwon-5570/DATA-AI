@@ -128,7 +128,7 @@ test('공식 데이터 검색은 고정 출처로만 요청하고 미확인 필�
     assert.equal(response.status,200);assert.equal(value.records[0].coverage,'확인 필요');
     assert.ok(urls.every(url=>url.startsWith('https://api.worldbank.org/v2/indicator/')));
     assert.doesNotMatch(catalogPanel({records:value.records},true),/<Official fixture>/);
-    assert.match(catalogPanel({records:value.records},true),/공식 지표 상세/);
+    assert.match(catalogPanel({records:value.records},true),/공식 출처 열기/);
     assert.equal((await worker.fetch(new Request('https://studio.example/api/dataset-search?q=도로&url=http://127.0.0.1/'),{})).status,400);
     assert.equal((await worker.fetch(new Request('https://studio.example/api/dataset-search?q=도로',{headers:{'Sec-Fetch-Site':'cross-site'}}),{})).status,403);
   } finally {globalThis.fetch=fetcher;}

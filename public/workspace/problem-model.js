@@ -1,5 +1,6 @@
 import {compatibleAnalyses} from '../projects/analysis.js';
-import {datasetColumns,datasetRowCount,legacyPreview} from '../analysis/dataset-model.js';
+import {canUseInline,datasetColumns,datasetRange,datasetRowCount,legacyPreview} from '../analysis/dataset-model.js';
+import {profileRows} from '../analysis/profiling.js';
 import {projectTemplates,recommendTemplate} from './project-templates.js';
 
 const trimmed=(value,max)=>String(value??'').trim().slice(0,max);
@@ -39,8 +40,22 @@ export function buildRequirement(fields,{id,source}) {
   if(['분석 가능','등록 완료','검증 필요'].includes(fields.status)&&!source) throw new Error('검증할 프로젝트 데이터셋을 연결하세요.');
   const status=requirementStates.includes(fields.status)?fields.status:'미확보';
   const text=Object.fromEntries(['reason','analysis','period','region','columns','unit','joinKey','source'].map(key=>[key,trimmed(fields[key],300)]));
-  return {id,name,...text,required:Boolean(fields.required),status,datasetId:source?.id||'',
+  const quality=source?requirementQuality(text,source):null;
+  if(status==='분석 가능'&&(quality.missingColumns.length||!quality.rows))
+    throw new Error(quality.rows?'필요 열을 확인하세요 · '+quality.missingColumns.join(', '):'행이 있는 데이터셋을 연결하세요.');
+  return {id,name,...text,required:Boolean(fields.required),status,datasetId:source?.id||'',...(quality?{quality}:{}),
     ...(status==='분석 가능'?{verifiedVersion:source.version||1,verifiedSchema:datasetColumns(source),verifiedAt:new Date().toISOString()}:{})};
+}
+export function requirementQuality(item,source) {
+  const schema=datasetColumns(source),normalize=value=>value.trim().normalize('NFKC').toLowerCase();
+  const names=new Set(schema.map(normalize)),required=item.columns?.split(/[,\n]/).map(normalize).filter(Boolean)||[];
+  const inline=!source.dataset?.qualityProfile&&canUseInline(source)&&datasetRowCount(source)<=10000?profileRows(source.rows):null;
+  const quality=source.dataset?.qualityProfile;
+  return {at:new Date().toISOString(),version:source.version||1,range:datasetRange(source),originalVersion:source.dataset?.originalVersion||source.cloudRef?.sha256||null,
+    rows:datasetRowCount(source),type:source.originalFormat||source.type||null,
+    missingColumns:required.filter(name=>!names.has(name)),nulls:inline?.missing??quality?.missing??null,
+    duplicateRows:inline?.duplicates??quality?.duplicateCount??null,
+    joinKeyInSchema:item.joinKey?names.has(normalize(item.joinKey)):null};
 }
 export function requirementStatus(item,sources,stale=()=>false) {
   const source=sources.find(entry=>entry.id===item.datasetId&&!legacyPreview(entry));
@@ -56,6 +71,11 @@ export function readinessOf(requirements,sources,stale) {
   const required=requirements.filter(item=>item.required);
   const verified=required.filter(item=>requirementStatus(item,sources,stale)==='분석 가능').length;
   return {verified,required:required.length,percent:required.length?Math.round(100*verified/required.length):null};
+}
+export function acquisitionOf(requirements,sources,stale=()=>false) {
+  const required=requirements.filter(item=>item.required),linked=new Map(sources.filter(source=>!legacyPreview(source)&&datasetRowCount(source)>0).map(source=>[source.id,source]));
+  const acquired=required.filter(item=>linked.has(item.datasetId)&&!stale(linked.get(item.datasetId))).length;
+  return {required:required.length,acquired,percent:required.length?Math.round(100*acquired/required.length):null};
 }
 export const predecessorIds=node=>Array.isArray(node.dependsOn)?node.dependsOn:[node.depends].filter(Boolean);
 export function statusOfStep(node,nodes,requirements,sources,stale) {
@@ -129,7 +149,7 @@ export function projectLineage({sources,analyses,executions,stale=()=>false}) {
     const entry=source.dataset;
     const parents=[entry?.originalRef,entry?.processingDefinition?.rightRef].filter(Boolean).map(ref=>ref.name||ref.id);
     const version=entry?.originalVersion||source.cloudRef?.sha256||source.version||1;
-    nodes.push({label:source.name,kind:entry?'데이터셋':source.type==='API'?'API 자료':'원본 자료',version,parents,
+    nodes.push({label:source.name,kind:entry?.sourceType==='join'?'결합 데이터셋':entry?.sourceType==='processed'?'전처리 데이터셋':entry?'데이터셋':source.type==='API'?'API 자료':'원본 자료',version,parents,section:'data',
       status:stale(source)?'갱신 필요':'등록'});
   }
   const resultStatus=refs=>refs.some(ref=>{
@@ -138,13 +158,13 @@ export function projectLineage({sources,analyses,executions,stale=()=>false}) {
   })?'갱신 필요':'저장';
   for(const [id,record] of Object.entries(analyses)) if(record.result) {
     const refs=record.result.provenance||[];
-    nodes.push({label:id,kind:'전문 분석',at:record.at,parents:refs.map(ref=>ref.name),status:resultStatus(refs)});
+    nodes.push({label:id,kind:'전문 분석',at:record.at,parents:refs.map(ref=>ref.name),section:id,status:resultStatus(refs)});
   }
   for(const run of executions) for(const [id,item] of Object.entries(run.states||{})) if(item.status==='완료') {
     const step=run.plan?.steps?.find(step=>step.id===id);
     const refs=item.provenance||[];
     nodes.push({label:step?.title||id,kind:item.data?.series?'차트':'AI 계획 실행 결과',at:item.at,
-      parents:refs.map(ref=>ref.name),status:resultStatus(refs)});
+      parents:refs.map(ref=>ref.name),section:'workflow',status:resultStatus(refs)});
   }
   return nodes;
 }

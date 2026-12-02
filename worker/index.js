@@ -182,7 +182,7 @@ export default {
     if (path.startsWith('/api/cloud/')) return handleCloud(request,env);
     if (path === '/api/config') return json({claudeReady: Boolean(env.ANTHROPIC_API_KEY), naverId: env.NAVER_MAP_CLIENT_ID || '', signedIn: Boolean(await sessionUser(request,env.AUTH_DB).catch(()=>null))});
     if (path === '/api/discover') return discover(request, env);
-    if (path === '/api/dataset-search') return datasetSearch(request);
+    if (path === '/api/dataset-search') return datasetSearch(request,env);
     if (path === '/api/analyze') return analyze(request, env);
     const [type, body] = context?.assets?.[path] || assets[path] || [];
     if (!type) return new Response('Not found', {status: 404});

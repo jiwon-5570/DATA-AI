@@ -14,7 +14,7 @@ export const projectTemplates = {
   'local-commerce':{label:'상권 분석',domain:'business',modules:['commerce','vacancy','reports'],steps:['data','commerce','vacancy','reports']},
   'urban-safety':{label:'도시 안전 분석',domain:'public-policy',modules:['safety','map','simulation','reports'],steps:['data','safety','geography','simulation','reports']},
   'general-research':{label:'일반 연구',domain:'research',modules:['statistics','reports'],steps:['data','statistics','reports']},
-  'general-business':{label:'일반 사업',domain:'business',modules:['statistics','reports'],steps:['data','statistics','reports']}
+  'general-business':{label:'일반 사업',domain:'business',modules:['statistics','decision','reports'],steps:['data','statistics','decision','reports']}
 };
 
 export function recommendTemplate(goal) {

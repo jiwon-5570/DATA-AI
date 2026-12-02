@@ -30,6 +30,8 @@ export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': [
   '/analysis/project-execution.js': ['analysis/project-execution.js', 'text/javascript'],
   '/workspace/problem-model.js': ['workspace/problem-model.js', 'text/javascript'],
   '/workspace/problem-view.js': ['workspace/problem-view.js', 'text/javascript'],
+  '/workspace/studio-model.js': ['workspace/studio-model.js', 'text/javascript'],
+  '/workspace/studio-view.js': ['workspace/studio-view.js', 'text/javascript'],
   '/analysis/xlsx-reader.js': ['analysis/xlsx-reader.js', 'text/javascript'],
   '/analysis/tabular-worker.js': ['analysis/tabular-worker.js', 'text/javascript'],
   '/analysis/tabular-view.js': ['analysis/tabular-view.js', 'text/javascript']};

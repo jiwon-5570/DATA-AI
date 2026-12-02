@@ -36,10 +36,12 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
     return element('#main').innerHTML;
   };
   const budget=demo.projects.find(p=>p.projectType==='budget-planning');
-  for (const section of ['dashboard','finance','data','programs','allocation','simulation','scenarios','optimization','regional-impact','review','workflow','reports','budget']) {
+  for (const section of ['dashboard','finance','data','programs','allocation','simulation','scenarios','optimization','regional-impact','review','workflow','decision','reports','budget']) {
     assert.match(show(demo.profile,budget,section),/<h1>/,section);
     assert.doesNotMatch(element('#main').innerHTML,/사용할 수 없는 프로젝트 기능/,section);
   }
+  assert.match(show(demo.profile,budget,'decision'),/해결안 및 의사결정[\s\S]*기준 추가[\s\S]*대안 추가/);
+  assert.match(show(demo.profile,budget,'reports'),/보고서 스튜디오[\s\S]*보고서 만들기/);
   for (const [type,sections] of Object.entries({'population-policy':['population','migration','projection'],'welfare-accessibility':['welfare','accessibility'],'local-commerce':['commerce','vacancy'],'urban-safety':['safety']})) {
     const project=demo.projects.find(p=>p.projectType===type);
     for (const section of sections) assert.match(show(demo.profile,project,section),/분석 실행 및 저장/,section);
@@ -49,7 +51,7 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   assert.doesNotMatch(custom,/CITY TWIN AI|행정과제 발굴|대구 남구/);
   assert.doesNotMatch(element('#sidebar').innerHTML,/CITY TWIN AI|행정과제 발굴|정책 시뮬레이션/);
   assert.match(custom,/프로젝트 준비도|AI 실행 계획/);
-  assert.match(show(personal,blank,'data'),/프로젝트 데이터 요구사항[\s\S]*World Bank 지표 검색/);
+  assert.match(show(personal,blank,'data'),/프로젝트 데이터 요구사항[\s\S]*공식 데이터 검색/);
   assert.match(show(personal,blank,'workflow'),/단계별 작업공간[\s\S]*흐름도[\s\S]*상태 보드/);
   assert.match(show(personal,blank,'simulation'),/사용할 수 없는 프로젝트 기능/);
   location.hash='#home';

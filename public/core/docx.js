@@ -1,5 +1,5 @@
 const encoder=new TextEncoder();
-const escapeXml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+const escapeXml=value=>String(value??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 
 function crc32(bytes) {
   let crc=0xffffffff;
@@ -27,10 +27,15 @@ function zip(files) {
 }
 
 const paragraph=(text,style='')=>`<w:p>${style?`<w:pPr><w:pStyle w:val="${style}"/></w:pPr>`:''}<w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+const reportLine=line=>{
+  const point=String(line??'').match(/^\s*(?:([-*•])|(\d+[.)]))\s+(.+)$/);
+  return point?`<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${point[1]?1:2}"/></w:numPr></w:pPr>
+    <w:r><w:t xml:space="preserve">${escapeXml(point[3])}</w:t></w:r></w:p>`:paragraph(line);
+};
 const table=rows=>`<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr>${rows.map(row=>`<w:tr>${row.map(cell=>`<w:tc><w:p><w:r><w:t>${escapeXml(cell)}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`;
 
-export function createWorkspaceDocx(title,sections) {
-  return packageDocument(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraph(title,'Title')}${sections.map(({heading,lines=[],rows})=>paragraph(heading,'Heading1')+lines.map(line=>paragraph(line)).join('')+(rows?.length?table(rows):'')).join('')}<w:sectPr/></w:body></w:document>`);
+export function createWorkspaceDocx(title,sections,{subtitle='',date=''}={}) {
+  return packageDocument(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraph(title,'Title')}${subtitle?paragraph(subtitle,'Subtitle'):''}${date?paragraph('작성일 '+date):''}${sections.map(({heading,level,lines=[],rows})=>paragraph(heading,level===2?'Heading2':'Heading1')+lines.map(reportLine).join('')+(rows?.length?table(rows):'')).join('')}<w:sectPr/></w:body></w:document>`);
 }
 
 export function createPolicyDocx({title,region,module,variables,result,sources,scenarioName}) {
@@ -48,9 +53,20 @@ export function createPolicyDocx({title,region,module,variables,result,sources,s
 }
 
 function packageDocument(document) {
+  const styles=[['Normal','Normal',22,false],['Title','Title',46,true],['Subtitle','Subtitle',27,false],['Heading1','heading 1',30,true],['Heading2','heading 2',25,true]];
   return zip({
-    '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>',
     '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    'word/_rels/document.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>',
+    'word/numbering.xml':`<?xml version="1.0" encoding="UTF-8"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      ${[['bullet','•'],['decimal','%1.']].map(([format,marker],index)=>`<w:abstractNum w:abstractNumId="${index}"><w:multiLevelType w:val="singleLevel"/>
+        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${marker}"/><w:lvlJc w:val="left"/>
+        <w:pPr><w:tabs><w:tab w:val="num" w:pos="720"/></w:tabs><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>`).join('')}
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
+    'word/styles.xml':`<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${styles.map(([id,name,size,bold])=>
+      `<w:style w:type="paragraph" w:styleId="${id}"${id==='Normal'?' w:default="1"':''}><w:name w:val="${name}"/>${id==='Normal'?'':'<w:basedOn w:val="Normal"/>'}
+      ${id.startsWith('Heading')?`<w:pPr><w:keepNext/><w:outlineLvl w:val="${Number(id.at(-1))-1}"/></w:pPr>`:''}
+      <w:rPr><w:rFonts w:eastAsia="Malgun Gothic"/>${bold?'<w:b/>':''}<w:sz w:val="${size}"/></w:rPr></w:style>`).join('')}</w:styles>`,
     'word/document.xml':document
   });
 }

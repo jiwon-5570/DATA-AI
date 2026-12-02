@@ -15,7 +15,7 @@ const worldBankIndicators=[
   ['IT.NET.USER.ZS','인터넷 이용률','인터넷 디지털 기술 서비스 internet digital'],
   ['IS.ROD.PAVE.ZS','포장 도로 비율','도로 교통 운송 road transport']
 ];
-const indicatorCache=new Map(),discoverRate=new Map();
+const indicatorCache=new Map(),kosisCache=new Map(),discoverRate=new Map();
 const discoveryReply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const catalogTerm=text=>text.toLowerCase().normalize('NFKC');
 
@@ -44,7 +44,8 @@ async function findWorldBankIndicator(code,label) {
   const input=await readDiscoveryJson(response);
   const record=Array.isArray(input?.[1])?input[1].find(item=>item.id===code&&String(item.source?.id)==='2'):null;
   if(!record||typeof record.name!=='string'||!record.name.trim()) throw new Error('공식 지표를 확인할 수 없습니다.');
-  const result={id:'world-bank:'+code,title:record.name.slice(0,200),label,provider:'World Bank · World Development Indicators',
+  const result={id:'world-bank:'+code,providerId:'world-bank',sourceId:code,checkedAt:new Date().toISOString(),authRequired:false,kind:'api',
+    title:record.name.slice(0,200),label,provider:'World Bank · World Development Indicators',
     organization:typeof record.sourceOrganization==='string'?record.sourceOrganization.slice(0,400):'',
     description:typeof record.sourceNote==='string'?record.sourceNote.slice(0,600):'',
     unit:typeof record.unit==='string'?record.unit.slice(0,80):'',
@@ -56,11 +57,70 @@ async function findWorldBankIndicator(code,label) {
   return result;
 }
 
-async function datasetSearch(request) {
+const kosisGuide='https://kosis.kr/openapi/devGuide/devGuide_0701List.do';
+const providerText=(value,max)=>typeof value==='string'?value.replace(/<[^>]*>/g,'').trim().slice(0,max):'';
+function kosisLink(record) {
+  for(const value of [record.LINK_URL,record.TBL_VIEW_URL]) {
+    try {
+      const url=new URL(value,'https://kosis.kr');
+      if(['http:','https:'].includes(url.protocol)&&['kosis.kr','www.kosis.kr'].includes(url.hostname)&&
+        !url.port&&!url.username&&!url.password&&['/statHtml/statHtml.do','/statisticsList/statisticsListIndex.do'].includes(url.pathname)) {
+        const safe=new URL(url.pathname,'https://kosis.kr');
+        for(const key of ['orgId','tblId','vw_cd','list_id','conn_path'])
+          if(/^[\w.-]{1,120}$/.test(url.searchParams.get(key)||'')) safe.searchParams.set(key,url.searchParams.get(key));
+        if(safe.searchParams.size) return safe.href;
+      }
+    } catch { /* Use the official portal when the result has no approved URL. */ }
+  }
+  return 'https://kosis.kr/';
+}
+
+async function searchKosis(query,key) {
+  if(!key?.trim()) return {state:'missing-key',records:[]};
+  const cached=kosisCache.get(query);
+  if(cached&&Date.now()-cached.at<10*60*1000) return cached.result;
+  const params=new URLSearchParams({method:'getList',apiKey:key.trim(),searchNm:query,format:'json',content:'json',resultCount:'20',startCount:'1'});
+  const response=await fetch('https://kosis.kr/openapi/statisticsSearch.do?'+params,{
+    headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(9000)
+  });
+  if(response.status===429) return {state:'quota',records:[]};
+  if(response.status===401||response.status===403) return {state:'denied',records:[]};
+  if(!response.ok) throw new Error('KOSIS upstream');
+  const payload=await readDiscoveryJson(response);
+  const error=payload?.err??payload?.[0]?.err;
+  if(error!=null) {
+    const code=String(error);
+    if(code==='30') return {state:'ready',records:[]};
+    if(['31','40','41','42'].includes(code)) return {state:'quota',records:[]};
+    return {state:['10','11'].includes(code)?'denied':'upstream',records:[]};
+  }
+  if(!Array.isArray(payload)) throw new Error('KOSIS format');
+  const records=[];
+  for(const row of payload.slice(0,20)) {
+    if(!row||!/^\w{1,40}$/.test(row.ORG_ID||'')||!/^\w{1,40}$/.test(row.TBL_ID||'')) continue;
+    const title=providerText(row.TBL_NM,300),sourceId=row.ORG_ID+':'+row.TBL_ID,id='kosis:'+sourceId;
+    if(!title||records.some(item=>item.id===id)) continue;
+    const start=/^\d{4,8}$/.test(row.STRT_PRD_DE||'')?String(row.STRT_PRD_DE):null;
+    const end=/^\d{4,8}$/.test(row.END_PRD_DE||'')?String(row.END_PRD_DE):null;
+    records.push({id,providerId:'kosis',sourceId,title,label:title,provider:'KOSIS 국가통계포털',
+      organization:providerText(row.ORG_NM,300),description:providerText(row.CONTENTS,600)||providerText(row.STAT_NM,400),
+      region:null,coverage:[start,end].filter(Boolean).join(' ~ ')||null,start,end,unit:null,format:null,kind:null,
+      detail:kosisLink(row),download:null,api:null,apiGuide:kosisGuide,authRequired:true,
+      terms:'https://kosis.kr/openapi/introduce/introduce_02List.do',frequency:null,modified:null,checkedAt:new Date().toISOString()});
+  }
+  const result={state:'ready',records};
+  if(kosisCache.size>=200) kosisCache.delete(kosisCache.keys().next().value);
+  kosisCache.set(query,{at:Date.now(),result});
+  return result;
+}
+
+async function datasetSearch(request,env={}) {
   if(request.method!=='GET') return discoveryReply({error:'GET 요청만 지원합니다.'},405);
   if(request.headers.get('sec-fetch-site')==='cross-site') return discoveryReply({error:'동일 사이트에서 요청해 주세요.'},403);
   const fields=new URL(request.url).searchParams;
-  if([...fields.keys()].some(key=>key!=='q')) return discoveryReply({error:'검색어만 입력할 수 있습니다.'},400);
+  const provider=fields.get('provider')||'all';
+  if([...fields.keys()].some(key=>!['q','provider'].includes(key))||!['all','world-bank','kosis'].includes(provider))
+    return discoveryReply({error:'검색 조건을 확인해 주세요.'},400);
   const q=fields.get('q')?.trim()||'';
   if(q.length<2||q.length>100) return discoveryReply({error:'검색어를 2~100자로 입력하세요.'},400);
   const client=request.headers.get('cf-connecting-ip')||'local',now=Date.now(),recent=discoverRate.get(client);
@@ -70,11 +130,16 @@ async function datasetSearch(request) {
   const normalized=catalogTerm(q);
   const matches=worldBankIndicators.map(item=>({item,score:catalogTerm(item.join(' ')).split(/\s+/).reduce((sum,term)=>
     sum+(term.length>=2&&normalized.includes(term)?term.length:0),0)})).filter(item=>item.score).sort((a,b)=>b.score-a.score).slice(0,5);
-  const checked=await Promise.allSettled(matches.map(({item:[code,label]})=>findWorldBankIndicator(code,label)));
+  const [checked,kosis]=await Promise.all([
+    Promise.allSettled(provider==='kosis'?[]:matches.map(({item:[code,label]})=>findWorldBankIndicator(code,label))),
+    provider==='world-bank'?null:searchKosis(q,env.KOSIS_API_KEY).catch(()=>({state:'upstream',records:[]}))
+  ]);
   const records=checked.flatMap(item=>item.status==='fulfilled'?[item.value]:[]);
-  if(checked.length&&!records.length) return discoveryReply({error:'World Bank 공식 지표를 조회하지 못했습니다. 잠시 후 다시 시도하세요.'},502);
-  return discoveryReply({provider:'world-bank-wdi',coverage:'연결된 주요 WDI 지표의 공식 메타데이터',records,
-    partial:checked.some(item=>item.status==='rejected')});
+  const partial=checked.some(item=>item.status==='rejected');
+  if(provider==='world-bank'&&checked.length&&!records.length)
+    return discoveryReply({error:'World Bank 공식 지표를 조회하지 못했습니다. 잠시 후 다시 시도하세요.'},502);
+  return discoveryReply({provider,records:[...(kosis?.records||[]),...records],partial,
+    providers:{kosis:kosis?.state||null,worldBank:provider==='kosis'?null:partial?'partial':'ready'}});
 }
 
 export {datasetSearch};

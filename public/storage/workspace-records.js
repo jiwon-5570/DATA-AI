@@ -1,4 +1,4 @@
-const stateKeys=['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results','report-snapshots','map-settings','settings','analysis-execution-v5'];
+const stateKeys=['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results','report-snapshots','map-settings','settings','analysis-execution-v5','decision-studio','report-studio'];
 const profileKey=id=>'profiles/'+id;
 const projectKey=(profile,id)=>profileKey(profile)+'/projects/'+id;
 const remoteAccount=id=>'account:'+id;
@@ -12,7 +12,8 @@ function mapChats(input,scope,id) {
 function plainSource(source) {
   const {id,profileId,visibility,origin,provenance,version,createdAt,updatedAt,name,type,category,provider,rows,raw,originalFormat,originalName,mapping,aggregation,indicator,asOf,cloudRef,size,api}=source;
   return {id,profileId,visibility,origin,version,createdAt,updatedAt,name,type,category,provider,rows,raw,originalFormat,originalName,mapping,aggregation,indicator,asOf,cloudRef,size,dataset:source.dataset,
-    provenance:provenance?{provider:provenance.provider,registeredAt:provenance.registeredAt,analysis:provenance.analysis}:undefined,
+    provenance:provenance?{provider:provenance.provider,registeredAt:provenance.registeredAt,analysis:provenance.analysis,
+      catalogId:provenance.catalogId,officialDetail:provenance.officialDetail,officialCheckedAt:provenance.officialCheckedAt}:undefined,
     api:api?{origin:api.origin,method:'GET',format:api.format,path:api.path,authMode:api.authMode,lastSuccess:api.lastSuccess}:undefined};
 }
 export const managedKey=key=>key==='workspace'||(/^profiles\//.test(key)&&!(/\/(files|reports)\//.test(key)));

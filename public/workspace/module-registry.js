@@ -20,6 +20,7 @@ const entries = [
   ['geography','지도 분석','map','전문 분석','map'],
   ['review','타당성 및 위험 검토','check','효과 및 검증','review'],
   ['workflow','업무 진행 및 검토','layers','의사결정 및 보고',null],
+  ['decision','해결안 및 의사결정','check','의사결정 및 보고','decision'],
   ['reports','보고서 및 결과물','report','의사결정 및 보고','reports']
 ];
 export const projectModules = Object.fromEntries(entries.map(([id,label,icon,group,requiredModule,requiredData=[]],order)=>
@@ -27,4 +28,5 @@ export const projectModules = Object.fromEntries(entries.map(([id,label,icon,gro
 export const legacyProjectSections = {overview:'dashboard',evidence:'data',budget:'optimization'};
 export const resolveSection = section=>Object.hasOwn(legacyProjectSections,section)?legacyProjectSections[section]:section;
 export const hasSection = section=>Object.hasOwn(projectModules,resolveSection(section))||section==='chat';
-export const projectMenu = project=>Object.values(projectModules).filter(item=>!item.requiredModule||project.enabledModules.includes(item.requiredModule));
+export const projectMenu = project=>Object.values(projectModules).filter(item=>!item.requiredModule||project.enabledModules.includes(item.requiredModule)||
+  (item.id==='decision'&&project.projectType==='budget-planning'&&!project.moduleConfig?.disabled?.includes('decision')));

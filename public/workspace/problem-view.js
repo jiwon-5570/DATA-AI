@@ -1,38 +1,61 @@
 import {escapeHtml as e} from '../core/ui.js';
 import {workCard,workTable} from '../projects/budget-views.js';
 import {legacyPreview} from '../analysis/dataset-model.js';
-import {checkedLink,requirementStatus,requirementStates,readinessOf,workflowStates,statusOfStep,blockTypes,predecessorIds} from './problem-model.js';
+import {acquisitionOf,checkedLink,requirementStatus,requirementStates,readinessOf,workflowStates,statusOfStep,blockTypes,predecessorIds} from './problem-model.js';
 import {chartHtml} from '../analysis/project-execution.js';
 
 const button=(label,attribute,id='')=>'<button type="button" class="btn" '+attribute+'="'+e(id)+'">'+e(label)+'</button>';
 const option=(id,label,selected)=>'<option value="'+e(id)+'" '+(id===selected?'selected':'')+'>'+e(label)+'</option>';
 const fields={name:'필요 데이터명',reason:'필요한 이유',analysis:'사용할 분석',period:'기간',region:'지역',columns:'필요한 열',unit:'단위',joinKey:'결합 기준',source:'출처'};
 const manualPortals=[['공공데이터포털','https://www.data.go.kr/'],['KOSIS','https://kosis.kr/'],
-  ['지방재정365','https://www.lofin365.go.kr/'],['SGIS','https://sgis.kostat.go.kr/']];
+  ['지방재정365','https://www.lofin365.go.kr/'],['SGIS','https://sgis.kostat.go.kr/'],['대구 공공데이터','https://data.daegu.go.kr/'],
+  ['국가공간정보','https://www.vworld.kr/'],['기상자료','https://data.kma.go.kr/'],['OECD','https://data-explorer.oecd.org/'],['UN Data','https://data.un.org/']];
 const external=(label,url)=>checkedLink(url)?'<a class="btn" href="'+e(checkedLink(url))+'" target="_blank" rel="noopener noreferrer">'+e(label)+'</a>':'';
-export function catalogPanel({query='',records=[],busy=false,error='',done=false,partial=false},canAttach) {
-  const matches=records.map((record,index)=>`<article class="workflow-node"><div><h3>${e(record.title)}</h3><p>${e(record.label)} · ${e(record.provider)}</p><p>${e(record.description||'설명 확인 필요')}</p>
-    <dl class="details"><dt>공식 제공기관</dt><dd>${e(record.organization||record.provider)}</dd><dt>제공 형식</dt><dd>${e(record.format)}</dd>
-    <dt>지역 범위</dt><dd>${e(record.region)}</dd><dt>기간</dt><dd>${e(record.coverage)}</dd><dt>갱신 주기</dt><dd>${e(record.frequency)}</dd>
-    <dt>최종 수정</dt><dd>${e(record.modified)}</dd><dt>단위</dt><dd>${e(record.unit||'확인 필요')}</dd></dl>
-    <p class="note">연관성 · 검색어와 지표 키워드가 일치합니다. 지표 정의와 기간을 확인한 뒤 분석에 연결하세요.</p>
-    <div class="form-actions">${external('공식 지표 상세',record.detail)}${external('이용 조건',record.terms)}${external('대한민국 JSON 열기',record.api)}
-    ${button('API 등록 (대한민국)','data-catalog-register',index)}${canAttach?button('필요 자료에 추가','data-catalog-need',index):''}</div></div></article>`).join('');
-  return workCard('외부 데이터 검색',`<form id="catalog-search" class="form work-form"><label>검색어<input name="q" required minlength="2" maxlength="100" value="${e(query)}" placeholder="인구, 고용, 예산, 대기"></label>
-    <button class="btn primary" ${busy?'disabled':''}>${busy?'공식 지표 조회 중…':'World Bank 지표 검색'}</button></form>
-    <p class="note">World Bank의 연결된 주요 지표를 조회합니다. 국내 포털은 공식 사이트에서 직접 검색할 수 있습니다.</p>
-    <div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div>
+export function catalogPanel({query='',provider='all',auth='',year='',region='',format='',records=[],providers={},busy=false,error='',done=false,partial=false},canAttach,requirements=[],aiReady=false) {
+  const verified=value=>e(value||'확인 필요');
+  const matches=records.map((record,index)=>`<article class="workflow-node"><div><h3>${e(record.title)}</h3><p>${e(record.provider)} · 공식 검색 결과</p><p>${verified(record.description)}</p>
+    <details><summary>메타데이터와 확인 시점</summary><dl class="details"><dt>공식 제공기관</dt><dd>${verified(record.organization)}</dd><dt>제공 형식</dt><dd>${verified(record.format)}</dd>
+    <dt>지역 범위</dt><dd>${verified(record.region)}</dd><dt>기간</dt><dd>${verified(record.coverage)}</dd><dt>갱신 주기</dt><dd>${verified(record.frequency)}</dd>
+    <dt>최종 수정</dt><dd>${verified(record.modified)}</dd><dt>단위</dt><dd>${verified(record.unit)}</dd><dt>확인 시점</dt><dd>${verified(record.checkedAt)}</dd></dl></details>
+    <p class="note">${record.api?'대한민국 국가 단위 API입니다. 필요한 지역 수준과 열을 확인하세요.':'공식 통계표에서 실제 범위와 제공 형식을 확인한 다음 내려받은 파일을 등록하세요.'}</p>
+    <div class="form-actions">${external('공식 출처 열기',record.detail)}${external('이용 조건',record.terms)}${external('API 사용 안내',record.apiGuide)}
+    ${record.api?button('API 등록 (대한민국)','data-catalog-register',index):button('내려받은 파일 등록','data-catalog-file',index)}${canAttach?button('필요 자료에 추가','data-catalog-need',index)+button('결합 조건 검토','data-catalog-compare',index):''}</div>
+    ${requirements.length?`<form class="form work-form" data-catalog-attach="${index}"><label>기존 요구사항에 후보 연결<select name="requirement" required>${option('','선택')}${requirements.map(item=>option(item.id,item.name)).join('')}</select></label><button class="btn">후보 연결</button></form>`:''}
+    </div></article>`).join('');
+  const kosisStatus={'missing-key':'KOSIS 서버 인증 키가 아직 설정되지 않았습니다.',quota:'KOSIS 조회 한도를 초과했습니다.',denied:'KOSIS 인증을 확인해 주세요.',upstream:'KOSIS 응답을 받지 못했습니다.'};
+  return workCard('외부 데이터 검색',`<form id="catalog-search" class="form work-form"><div class="work-fields"><label>검색어·분야<input name="q" required minlength="2" maxlength="100" value="${e(query)}" placeholder="주민등록인구, 고용, 복지"></label>
+    <label>제공처<select name="provider">${[['all','전체'],['kosis','KOSIS'],['world-bank','World Bank']].map(([id,label])=>option(id,label,provider)).join('')}</select></label>
+    <label>인증<select name="auth">${[['','전체'],['yes','인증 필요'],['no','인증 없이 이용']].map(([id,label])=>option(id,label,auth)).join('')}</select></label>
+    <label>지역<input name="region" maxlength="40" value="${e(region)}" placeholder="메타데이터 내 지역"></label><label>포함 연도<input name="year" pattern="[0-9]{4}" value="${e(year)}" placeholder="예: 2024"></label>
+    <label>확인된 형식<select name="format">${[['','전체'],['JSON API','JSON API']].map(([id,label])=>option(id,label,format)).join('')}</select></label></div>
+    <div class="form-actions"><button class="btn primary" ${busy?'disabled':''}>${busy?'공식 지표 조회 중…':'공식 데이터 검색'}</button>
+    ${aiReady?button('AI에 검색어 추천 요청','data-catalog-ai'):''}</div></form>
+    <p class="note">지역·연도·형식 조건은 확인된 메타데이터에 적용됩니다. World Bank 검색은 주요 WDI 지표를 대상으로 합니다.</p>
+    ${kosisStatus[providers?.kosis]?'<p role="status">'+e(kosisStatus[providers.kosis])+'</p>':''}
+    <details><summary>공식 사이트에서 직접 찾기</summary><div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div></details>
     <p role="status">${e(error||(!busy&&done&&!records.length?'연결된 지표에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 지표를 조회하지 못했습니다.':''))}</p>${matches}`);
 }
 
 export function requirementsPanel(items,sources,stale) {
   const progress=readinessOf(items,sources,stale);
+  const acquisition=acquisitionOf(items,sources,stale);
+  const quality=item=>{
+    const result=item.quality;
+    if(!result) return '—';
+    const missing=typeof result.nulls==='number'?result.nulls:result.nulls?Object.values(result.nulls).reduce((sum,count)=>sum+count,0):null;
+    const automatic=[result.type,result.rows+'행',missing==null?'결측 확인 필요':'결측 '+missing+'셀',
+      result.duplicateRows==null?'중복 확인 필요':'중복 '+result.duplicateRows+'행',
+      result.missingColumns.length?'누락 열 '+result.missingColumns.join(', '):item.columns?'필요 열 일치':'필요 열 미지정',
+      result.joinKeyInSchema===null?'':result.joinKeyInSchema?'결합 키 열 존재':'결합 키 열 확인 필요'].filter(Boolean);
+    return '<small>'+e(automatic.join(' · ')+' · v'+result.version)+'</small>';
+  };
   return workCard('프로젝트 데이터 요구사항',
-    `<p>검증된 필수 데이터 ${progress.verified} / ${progress.required}${progress.percent===null?' · 필수 요구사항을 등록하세요.':' · 확보율 '+progress.percent+'%'}</p>`+
+    `<p>필수 자료 확보 ${acquisition.acquired} / ${acquisition.required}${acquisition.percent===null?'':' · '+acquisition.percent+'%'} · 검증 완료 ${progress.verified} / ${progress.required}${progress.percent===null?'':' · '+progress.percent+'%'}</p>`+
     button('요구사항 추가','data-need-edit')+
-    (items.length?workTable(['필요 데이터','현재 상태','연결 데이터','작업'],items.map(item=>[
+    (items.length?workTable(['필요 데이터','현재 상태','연결 데이터','자동 품질 점검','작업'],items.map(item=>[
       e(item.name)+(item.required?' · 필수':' · 선택'),e(requirementStatus(item,sources,stale)),
-      e(sources.find(source=>source.id===item.datasetId)?.name||'—'),button('상세·수정','data-need-edit',item.id)
+      e(sources.find(source=>source.id===item.datasetId)?.name||'—'),quality(item),
+      button('상세·수정','data-need-edit',item.id)+(item.catalogCandidate?external('공식 후보',item.catalogCandidate.detail):'')
     ])):''));
 }
 
@@ -43,7 +66,7 @@ export function requirementForm(item,sources) {
     <label>상태<select name="status">${requirementStates.map(value=>option(value,value,item.status)).join('')}</select></label>
     <label>연결 데이터셋<select name="datasetId">${option('','선택',item.datasetId)}${sources.filter(item=>!legacyPreview(item)).map(source=>option(source.id,source.name,item.datasetId)).join('')}</select></label>
     <label><input type="checkbox" name="required" ${item.required!==false?'checked':''}> 필수 요구사항</label></div>
-    <p class="note">실제 열, 기준일과 단위를 검증한 후 상태를 분석 가능으로 지정하세요.</p><button class="btn primary">저장</button></form>`;
+    <p class="note">필요한 열은 실제 열 이름을 쉼표로 구분합니다. 지역 코드, 기준일, 기간, 단위와 결합 값은 직접 검토한 뒤 분석 가능으로 지정하세요.</p><button class="btn primary">저장</button></form>`;
 }
 
 export function workflowWorkspace(nodes,{view,requirements,sources,stale,href,refs}) {
@@ -114,10 +137,12 @@ export function projectReadiness(nodes,requirements,sources,stale) {
     <p>다음 작업 · ${e(next?.title||(nodes.length&&complete===nodes.length?'모든 단계 완료':nodes.length?'선행 작업 또는 부족 자료 확인':'단계를 추가하세요.'))}</p>`);
 }
 
-export function lineagePanel(nodes) {
-  return nodes.length?workCard('자료 및 결과의 연결',`<div class="workflow-board v5-workflow-flow">${nodes.slice(0,40).map(node=>
-    `<article class="workflow-node"><div><small>${e(node.kind)} · ${e(node.status)}</small><h3>${e(node.label)}</h3>
+export function lineagePanel(nodes,href=()=>'') {
+  return nodes.length?workCard('자료 및 결과의 연결',`<div class="workflow-board v5-workflow-flow">${nodes.slice(0,60).map(node=>{
+    const target=href(node.section);
+    return `<article class="workflow-node"><div><small>${e(node.kind)} · ${e(node.status)}</small><h3>${target?'<a href="'+e(target)+'">'+e(node.label)+'</a>':e(node.label)}</h3>
     ${node.parents.length?`<p> ← ${e(node.parents.join(' + '))}</p>`:''}
-    <p class="note">${e(node.at||node.version||'')}</p></div></article>`).join('')}</div>
-    ${nodes.length>40?'<p class="note">최대 40개 연결을 표시합니다.</p>':''}`):'';
+    <p class="note">${e(node.at||node.version||'')}</p></div></article>`;
+  }).join('')}</div>
+    ${nodes.length>60?'<p class="note">최대 60개 연결을 표시합니다.</p>':''}`):'';
 }

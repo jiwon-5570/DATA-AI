@@ -80,7 +80,7 @@ export function updateBudget(model,action,formData,id='') {
     if (!p) throw new Error('사업을 선택하세요.');
     const amount=sum(Object.values(model.allocations[p.id]||{}));
     const settings={costChange:n('costChange'),operationChange:n('operationChange'),utilization:n('utilization'),years:n('years')||p.years};
-    model.programSimulation={id:p.id,name:p.name,amount,settings,revision:model.revision,base:simulateProgram(p,amount),result:simulateProgram(p,amount,settings)};
+    model.programSimulation={id:p.id,name:p.name,amount,settings,revision:model.revision,at:new Date().toISOString(),base:simulateProgram(p,amount),result:simulateProgram(p,amount,settings)};
     return;
   }
   if (action==='finance-history') {

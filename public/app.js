@@ -29,8 +29,10 @@ import {createDatasetAccess,runTabularTask} from './analysis/dataset-access.js';
 import {queryWithClaude} from './analysis/dataset-query.js';
 import {chartHtml,openExecutionDialog,executionKey} from './analysis/project-execution.js';
 import {projectToolSources,validateProjectPlan} from './analysis/project-tools.js';
-import {buildBlock,buildRequirement,editBlocks,predecessorIds,projectDraft,projectLineage,requirementStatus,requirementsOf,saveWorkflowStep,statusOfStep,workflowStates} from './workspace/problem-model.js';
+import {acquisitionOf,buildBlock,buildRequirement,editBlocks,predecessorIds,projectDraft,projectLineage,readinessOf,requirementStatus,requirementsOf,saveWorkflowStep,statusOfStep,workflowStates} from './workspace/problem-model.js';
 import {catalogPanel,lineagePanel,projectReadiness,requirementForm,requirementsPanel,stageDocument,workflowWorkspace} from './workspace/problem-view.js';
+import {buildAlternative,buildCriterion,newReport,newReportSection,reportSections,reportSnapshot,snapshotDecision,updateReportSection} from './workspace/studio-model.js';
+import {decisionView,drawDecisionRadar,reportStudioView} from './workspace/studio-view.js';
 import {applyCreditUsage, createCreditWallet, creditLabel} from './core/credits.js';
 const nav = {
   'workspace-home':['워크스페이스 홈','home'], 'project-overview':['프로젝트 개요','layers'], 'workspace-missing':['워크스페이스 오류','search'],
@@ -86,6 +88,7 @@ const analysisRecord=()=>storage.readProject(activeProject().id,'analysis-result
 let analysisDraft=null;
 let specialistJob=null;
 let workflowView='list',activeStage=null,draftProject=null,catalogState={},catalogJob=null,executionOpen=false,pendingDatasetDetail=null;
+let decisionEditor=null,decisionSensitivity=null,reportSelected=null,reportEditor=null,reportAiMarker=null,registrationCatalog=null,requirementCatalog=null;
 const canOpen=profile=>profile&&(!profile.ownerScope?.startsWith('account:')||profile.ownerScope==='account:'+auth.user?.id);
 function persistWorkspace(next=state.workspace) {
   state.workspace=next;
@@ -254,6 +257,13 @@ async function sendAssistantQuestion(question,datasetQuery=false) {
         context.allowedActions=['add-workflow-step'];
         context.workflow=workflowNodes(context.project).slice(0,15).map(({title,status})=>({title,status}));
       }
+      if(state.page==='data'&&context.project) context.dataNeeds=requirementsOf(context.project).slice(0,12).map(({name,period,region,columns,unit,joinKey})=>({name,period,region,columns,unit,joinKey}));
+      if(state.page==='decision'||state.page==='reports') {
+        const decision=readDecision();
+        context.studio={criteria:decision.criteria.slice(0,12).map(({name,direction,unit,weight})=>({name,direction,unit,weight})),
+          alternatives:decision.alternatives.slice(0,8).map(({title,validationStatus})=>({title,validationStatus})),
+          evidence:studioEvidence().filter(ref=>!ref.id.startsWith('data:')).slice(0,12).map(({title,version})=>({title,version}))};
+      }
       if (isBudget()) {
         const model=readBudget(), result=evaluateBudget(model);
         context.work={section:projectSection,sample:!!model.sample,year:model.fiscal.year,available:result.available,allocated:result.allocated,violations:result.violations.slice(0,12),programs:result.lines.slice(0,12),revision:model.revision};
@@ -298,6 +308,7 @@ function syncRoute() {
   geoJob?.abort();
   catalogJob?.abort();
   catalogState={};workflowView='list';activeStage=null;
+  decisionEditor=null;decisionSensitivity=null;reportSelected=null;reportEditor=null;reportAiMarker=null;requirementCatalog=null;
   if(executionOpen) $('#dialog')?.close();
   const parsed=parseRoute(location.hash);
   projectSection=null;
@@ -314,7 +325,7 @@ function syncRoute() {
     persistWorkspace({...state.workspace,activeProfileId:profile.id,activeProjectId:project?.id??null});
     const workspacePages={home:'workspace-home',data:'data',discover:'discover',assistant:'ai'};
     projectSection=project?resolveSection(parsed.section):null;
-    const projectPages={dashboard:'project-overview',data:'data',workflow:'research',geography:'geography',chat:'ai',simulation:'simulation',reports:'reports'};
+    const projectPages={dashboard:'project-overview',data:'data',workflow:'research',geography:'geography',chat:'ai',simulation:'simulation',reports:'reports',decision:'decision'};
     state.page=project?projectPages[projectSection]||'project-specialist':workspacePages[parsed.section];
     if (project&&projectSection!=='chat'&&!projectMenu(project).some(entry=>entry.id===projectSection)&&!(parsed.section==='budget'&&project.enabledModules.includes('budget'))) state.page='module-disabled';
     if (scopeChanged) {state.sources=[];void loadProfileSources(profile.id);}
@@ -553,7 +564,7 @@ function dataHub() {
     return options.length?[{project:item,source,options}]:[];
   })).slice(0,24);
   return `${heading(project?'데이터 및 근거자료':'데이터 보관함','프로젝트에 사용할 자료를 등록하고 열 매핑을 확인하세요.',action('CSV·Excel 분석','tabular-analysis')+action('데이터 등록','register',{icon:'plus',primary:true}))}
-  ${project?requirementsPanel(requirementsOf(project),visible,staleDataset)+catalogPanel(catalogState,true):''}
+  ${project?requirementsPanel(requirementsOf(project),visible,staleDataset):''}${catalogPanel(catalogState,Boolean(project),project?requirementsOf(project):[],Boolean(project&&state.config.claudeReady))}
   ${activeProfile()?.type==='sample'?'':workCard('파일 저장소','<div data-cloud-summary></div><div data-cloud-files></div>')}
   ${requirements.length?workCard('활성 기능에 필요한 자료',`<p>${requirements.map(escape).join(' · ')}</p>`):''}
   ${suggestions.length?workCard('등록 자료로 실행할 수 있는 분석',workTable(['원본','프로젝트','활용 후보'],suggestions.map(({project:item,source,options})=>[escape(source.name),escape(item.title),options.map(id=>`<button class="btn" data-recommend-project="${escape(item.id)}" data-recommend-source="${escape(source.id)}" data-recommend-section="${id}">${projectModules[id].label}</button>`).join(' ') ]))):''}
@@ -1031,7 +1042,7 @@ function projectOverview() {
   const tools=action('프로젝트 설정','project-settings')+action(project.favorite?'즐겨찾기 해제':'즐겨찾기','project-favorite')+action('이름 변경','project-rename')+
     action('AI 실행 계획','project-execution')+
     (profile.type==='personal'?'<button type="button" class="btn" data-storage-action="export-project">프로젝트 내보내기</button>':'');
-  if (isBudget()) return heading('종합 대시보드',escape(project.title),tools)+budgetView('dashboard',readBudget(),project,linked,projectHref);
+  if (isBudget()) return heading('종합 대시보드',escape(project.title),tools)+budgetView('dashboard',readBudget(),project,linked,projectHref)+studioDashboard(project,linked);
   const analyses=storage.readProject(project.id,'analysis-results',{});
   const charts=workflowRefs(project).chart.slice(0,4).map(chart=>workCard(escape(chart.label),
     (needsRefresh({provenance:chart.provenance},linked)?'<p class="form-error">원본 갱신 필요</p>':'')+chartHtml(chart.series))).join('');
@@ -1045,9 +1056,39 @@ function projectOverview() {
     `<label><input type="checkbox" name="widget" value="${escape(id)}" ${!Array.isArray(widgets)||widgets.includes(id)?'checked':''}>${escape(projectModules[id].label)}</label>`).join('')}</div><button class="btn">표시 위젯 저장</button></form>`):'';
   return `${heading(projectSection?'종합 대시보드':escape(project.title),escape(project.title+(project.objective?' · '+project.objective:'')),tools)}
     <section class="project-summary"><div><span>프로젝트 목표</span><strong>${escape(project.objective||'목표를 구체화해 주세요.')}</strong></div><div><span>현재 상태</span><strong>${escape(project.status==='active'?'진행 중':'계획 중')}</strong></div><div><span>연결 데이터</span><strong>${linked.length}개</strong></div><div><span>마지막 작업</span><strong>${new Date(project.updatedAt).toLocaleDateString('ko-KR')}</strong></div></section>
-    ${projectReadiness(workflowNodes(project),requirementsOf(project),linked,staleDataset)}
+    ${projectReadiness(workflowNodes(project),requirementsOf(project),linked,staleDataset)}${studioDashboard(project,linked)}
     <div class="workspace-grid">${section('추천 다음 작업',`<ol class="project-flow"><li><span>01</span><div><strong>${linked.length?'데이터 구조와 품질 확인':'필요 데이터 정의 및 등록'}</strong><p>${linked.length?'실제 컬럼, 결측값과 결합 가능한 키를 확인합니다.':'프로젝트 목표를 측정할 데이터와 출처를 정리합니다.'}</p></div></li><li><span>02</span><div><strong>분석 워크플로우 발전</strong><p>가설, 분석, 검증, 결과물 단계를 프로젝트에 맞게 진행합니다.</p></div></li></ol>`,action('워크플로우 열기','project-workflow',{primary:true}))}
     ${section('연결된 데이터',linked.length?`<div class="project-source-list">${linked.map(source=>`<div><span class="tile teal">${icon('database',17)}</span><p><strong>${escape(source.name)}</strong><small>${source.sample?'시연 자료':'등록 데이터'} · v${source.version||1}</small></p></div>`).join('')}</div>`:empty('연결된 데이터가 없습니다. 데이터 보관함에서 자료를 등록하고 프로젝트에 연결하세요.'),action('데이터 보관함','project-data',{icon:'database'}))}</div>${widgetForm}${preview}${charts}`;
+}
+
+function studioDashboard(project,linked) {
+  const saved=storage.readProject(project.id,'dashboard',{}),data=requirementsOf(project),reports=readReports();
+  const progress=acquisitionOf(data,linked,staleDataset),quality=readinessOf(data,linked,staleDataset);
+  const decision=readDecision(),final=decision.history.at(-1),search=saved.catalogSearch;
+  const execution=storage.readProject(project.id,executionKey,{}),simulations=studioSimulations();
+  const evidence=studioEvidence(),stale=studioStaleCheck(evidence),affected=evidence.filter(stale).length+
+    reports.filter(report=>report.sections.some(section=>section.evidence.some(stale))).length;
+  const nodes=workflowNodes(project);
+  const next=nodes.find(node=>node.status!=='완료'&&!statusOfStep(node,nodes,data,linked,staleDataset).blocked);
+  const widgets={
+    data:['자료 확보 및 품질',`필수 ${progress.acquired}/${progress.required}개 확보 · ${quality.verified}개 검증`,'data'],
+    catalog:['공식 데이터 검색',search?`${search.query} · ${search.count}개 · ${search.at.slice(0,10)}`:'데이터 화면에서 공식 제공처를 검색하세요.','data'],
+    ai:['승인형 분석 실행',execution.runId?`완료 ${Object.values(execution.states||{}).filter(item=>item.status==='완료').length} / ${execution.plan?.steps?.length||0}단계`:'실행 계획을 승인하면 진행 상태가 표시됩니다.','workflow'],
+    decision:['해결안 및 최종 선정',final?`${decision.alternatives.length}개 대안 · ${final.alternatives.find(item=>item.id===final.selected)?.title}`:`${decision.alternatives.length}개 대안 · 선정 대기`,'decision'],
+    simulation:['시뮬레이션',simulations.length?`${simulations.length}개 저장 · ${simulations[0].title}`:'계산 후 시나리오를 저장하세요.','simulation'],
+    reports:['보고서 진행',`${reports.length}개 보고서 · 저장 버전 ${reports.reduce((sum,item)=>sum+item.versions.length,0)}개`,'reports'],
+    updates:['갱신 필요 근거',`${affected}개 저장 결과·보고서 초안 · 자료 ${data.filter(item=>requirementStatus(item,linked,staleDataset)==='갱신 필요').length}개`,'reports'],
+    next:['다음 작업',next?.title||(nodes.length?'진행 및 선행 조건을 검토하세요.':'워크플로우 단계를 추가하세요.'),'workflow']
+  };
+  const modules=new Set(projectMenu(project).map(item=>item.id)),available=Object.entries(widgets).filter(([,item])=>modules.has(item[2]));
+  const order=saved.studioWidgets||available.map(([id])=>id);
+  const controls=`<details><summary>위젯 선택 및 순서</summary><form id="studio-widgets" class="form work-form">
+    <div class="work-fields">${available.map(([id,[title]])=>`<label>${escape(title)}<select name="${id}">
+    ${[['','숨기기'],...available.map((_,index)=>[index+1,String(index+1)])].map(([value,label])=>
+      `<option value="${value}" ${(order.includes(id)?order.indexOf(id)+1:'')===value?'selected':''}>${label}</option>`).join('')}</select></label>`).join('')}</div>
+    <button class="btn">위젯 저장</button></form></details>`;
+  return workCard('프로젝트 진행 현황',controls+`<div class="work-fields">${order.filter(id=>widgets[id]&&modules.has(widgets[id][2])).map(id=>
+    `<article class="workflow-node"><div><a href="${projectHref(widgets[id][2])}">${escape(widgets[id][0])}</a><p>${escape(widgets[id][1])}</p></div></article>`).join('')}</div>`);
 }
 
 function workflowNodes(project) {
@@ -1095,9 +1136,10 @@ function openRequirement(id='',candidate=null) {
   if(!project) {toast('프로젝트를 먼저 열어 주세요.');return;}
   const item=id?requirementsOf(project).find(entry=>entry.id===id):null;
   if(id&&!item) return;
+  requirementCatalog=candidate?{project:project.id,id:candidate.id,title:candidate.title,detail:candidate.detail,checkedAt:candidate.checkedAt}:null;
   const dialog=$('#dialog');
   dialog.innerHTML=requirementForm(item||(candidate?{name:candidate.title,source:candidate.detail,
-    status:'후보 발견',region:candidate.region}:{status:'미확보'}),scopedSources());
+    status:'후보 발견',region:candidate.region,period:candidate.coverage,unit:candidate.unit}:{status:'미확보'}),scopedSources());
   if(!dialog.open) dialog.showModal();
 }
 
@@ -1194,9 +1236,240 @@ function projectReports() {
   const analyses=storage.readProject(project.id,'analysis-results',{});
   const execution=storage.readProject(project.id,executionKey,{});
   const graph=projectLineage({sources:scopedSources(),analyses,executions:[execution,...(execution.history||[])],stale:staleDataset});
-  return heading('보고서 및 결과물',escape(project.title),action('Word 보고서 받기','project-docx',{primary:true}))+
-    workCard('포함되는 분석',workTable(['분석','결과 행','계산 시점'],Object.entries(analyses).filter(([,a])=>a.result).map(([id,a])=>[escape(projectModules[id]?.label||id),a.result.rows.length,escape(a.at)])))+
-    lineagePanel(graph);
+  const evidence=studioEvidence(),stale=studioStaleCheck(evidence);
+  const reports=readReports(),decision=readDecision(),linked=scopedSources();
+  const studioNodes=[
+    ...requirementsOf(project).map(item=>({label:item.name,kind:'데이터 요구사항',status:requirementStatus(item,linked,staleDataset),
+      parents:linked.filter(source=>source.id===item.datasetId).map(source=>source.name),section:'data'})),
+    ...studioSimulations().map(item=>({label:item.title,kind:'시뮬레이션',status:stale(item)?'갱신 필요':'저장',
+      parents:item.provenance?.map(ref=>ref.name).filter(Boolean)||[],section:item.id.startsWith('budget:')?'scenarios':'simulation'})),
+    ...decision.alternatives.map(item=>({label:item.title,kind:'해결안',status:[...item.evidenceRefs,...item.simulationRefs].some(stale)?'갱신 필요':'저장',
+      parents:[...item.evidenceRefs,...item.simulationRefs].map(ref=>ref.title),section:'decision'})),
+    ...evidence.filter(item=>item.id.startsWith('decision:')).map(item=>({label:item.title,kind:'의사결정',status:stale(item)?'갱신 필요':'선정',
+      parents:decision.history.find(entry=>'decision:'+entry.id===item.id)?.alternatives.map(entry=>entry.title)||[],section:'decision'})),
+    ...reports.flatMap(report=>report.versions.map(version=>({label:version.title+' v'+version.version,kind:'보고서',
+      status:version.sections.some(section=>section.evidence.some(stale))?'갱신 필요':'버전 저장',at:version.at,
+      parents:[...new Set(version.sections.flatMap(section=>section.evidence.map(ref=>ref.title)))],section:'reports'})))
+  ];
+  const allowed=new Set(projectMenu(project).map(item=>item.id));
+  return heading('보고서 스튜디오',escape(project.title),action('기본 Word 보고서 받기','project-docx'))+
+    (isBudget()?budgetView('reports',readBudget(),project,scopedSources(),projectHref):'')+
+    reportStudioView(reports,{selected:reportSelected,editing:reportEditor,evidence,stale,
+      canDrive:ownedProfile()&&cloudSync?.view().connection?.connected,aiReady:state.config.claudeReady})+
+    lineagePanel([...graph,...studioNodes],section=>allowed.has(section)?projectHref(section):'');
+}
+
+const readDecision=()=>storage.readProject(activeProject().id,'decision-studio',{criteria:[],alternatives:[],history:[]});
+const readReports=()=>storage.readProject(activeProject().id,'report-studio',[]);
+
+function studioSimulations() {
+  const metrics=rows=>rows.map(([id,label,unit,value])=>({id,label,unit,value}));
+  const policy=(state.studio.scenarios||[]).filter(entry=>entry.result).map(({id,name,type,result,variables,targetEvidence,date})=>({
+    id:'policy:'+id,title:name,version:date,provenance:targetEvidence?.provenance||[],
+    lines:['가정 기반 시뮬레이션',policyModules[type]?.label,result.method,'계산 시점 '+result.calculatedAt].filter(Boolean),
+    metrics:metrics([['cost','예상 사업비','원',result.total],['budget','가용 예산','원',variables.budget],
+      ['target','정책 대상',policyModules[type]?.fields.find(field=>field[0]==='target')?.[2],variables.target],
+      ['capacity',policyModules[type]?.beneficiaryLabel||'예상 공급량',policyModules[type]?.fields.find(field=>field[0]==='capacity')?.[2],result.beneficiaries]]),
+    rows:[['지표','값'],['가용 예산 (원)',variables.budget],['예상 사업비 (원)',result.total],
+      [policyModules[type]?.fields.find(field=>field[0]==='target')?.[1]||'정책 대상',variables.target],
+      [policyModules[type]?.beneficiaryLabel||'예상 공급량',result.beneficiaries],['잔여 예산 (원)',result.remaining],
+      ...Object.entries(variables).map(([key,value])=>[policyModules[type]?.fields.find(field=>field[0]===key)?.[1]||key,value])]
+  }));
+  if(!isBudget()) return policy;
+  const budget=readBudget();
+  const program=budget.programSimulation;
+  const programRef=program?[{
+    id:'program:'+program.id,title:program.name+' · 사업 시뮬레이션',version:program.at||JSON.stringify([program.revision,program.settings,program.amount]),
+    isStale:program.revision!==budget.revision,
+    lines:[budget.sample?'가상 시연 자료':'사용자 등록 자료','가정 기반 시뮬레이션 · 예산 모형 v'+program.revision,
+      '검토 조건 '+JSON.stringify(program.settings)],metrics:metrics([['cost','예상 사업비','원',program.result.total],['budget','배정 예산','원',program.amount]]),
+    rows:[['지표','기준','변경'],['총사업비 (원)',program.base.total,program.result.total],
+      ['설치비 (원)',program.base.installation,program.result.installation],['기간 운영비 (원)',program.base.operations,program.result.operations],
+      ['사업량',program.base.units,program.result.units],['예상 수혜',program.base.beneficiaries,program.result.beneficiaries]]
+  }]:[];
+  return [...policy,...programRef,...budget.scenarios.map(({id,name,year,revision,at,result})=>({
+    id:'budget:'+id,title:name,version:at,lines:[year+'년 · 예산 모형 v'+revision,budget.sample?'가상 시연 자료':'사용자 등록 자료','계산 시점 '+at],
+    metrics:metrics([['cost','배정 사업비','원',result.allocated],['budget','가용 예산','원',result.available]]),
+    rows:[['지표','값'],['가용 예산 (원)',result.available],['배분 (원)',result.allocated],['미배분 (원)',result.remaining],
+      ['계획 수용 정원 합계',result.lines.reduce((sum,line)=>sum+(line.capacity||0),0)],['제약 위반 건수',result.violations.length],...result.violations.map(value=>['제약',value])]
+  }))];
+}
+
+function studioEvidence({includeDecision=true,includeSimulations=true}={}) {
+  const project=activeProject(),analyses=storage.readProject(project.id,'analysis-results',{});
+  const execution=storage.readProject(project.id,executionKey,{});
+  const data=scopedSources().filter(source=>!legacyPreview(source)).map(source=>({id:'data:'+source.id,title:source.name,
+    version:source.version||1,provenance:[{id:source.id,name:source.name,version:source.version||1,rowCount:datasetRowCount(source)}],
+    lines:[source.provider,source.sample?'가상 시연 자료':'사용자 등록 자료',source.provenance?.officialDetail].filter(Boolean)}));
+  const analysis=Object.entries(analyses).filter(([,entry])=>entry.result).map(([id,{result,at,mapping,options}])=>({
+    id:'analysis:'+id,title:projectModules[id]?.label||id,version:at,provenance:result.provenance||[],
+    lines:[result.note,'계산 시점 '+at,result.scope?.inputRows==null?'':'분석 입력 '+result.scope.inputRows+'행',
+      result.rows.length>100?'표 출력 100 / '+result.rows.length+'개 결과행':'',mapping?'열 매핑 '+JSON.stringify(mapping):'',
+      options?'분석 조건 '+JSON.stringify(options):''].filter(Boolean),
+    rows:[result.headers,...result.rows.slice(0,100)]
+  }));
+  const charts=workflowRefs(project).chart.map(ref=>({id:'chart:'+ref.id,title:ref.label,version:ref.id,provenance:ref.provenance||[],
+    rows:[['차트 항목','값'],...ref.series.map(item=>[item.label,item.value])]}));
+  const toolResults=[execution,...(execution.history||[])].flatMap(run=>Object.entries(run.states||{}).filter(([,item])=>item.data&&!item.data.series)
+    .map(([id,item])=>{
+      const step=run.plan?.steps?.find(entry=>entry.id===id);
+      return {id:'run:'+run.runId+':'+id,title:step?.title||id,version:run.runId,provenance:item.provenance||[],
+        lines:[step?'실행 조건 '+JSON.stringify(step.params||step.args||{}):'',JSON.stringify(item.data).slice(0,4000)].filter(Boolean)};
+    }));
+  const decisions=includeDecision?readDecision().history.map(item=>{
+    const selected=item.alternatives.find(entry=>entry.id===item.selected);
+    return {id:'decision:'+item.id,title:'최종 대안 · '+selected?.title,version:item.id,
+      provenance:item.alternatives.flatMap(entry=>[...entry.evidenceRefs,...entry.simulationRefs].flatMap(ref=>ref.provenance||[])),
+      dependencies:item.alternatives.flatMap(entry=>[...entry.evidenceRefs,...entry.simulationRefs].map(ref=>({id:ref.id,version:ref.version}))),
+      lines:[item.reason,'선정 시점 '+item.at,...item.criteria.map(c=>c.name+' · '+c.direction+' · 가중치 '+c.weight+'%'+(c.target==null?'':' · 목표 '+c.target))],
+      rows:[['대안','종합점수',...item.criteria.map(c=>c.name+(c.unit?' ('+c.unit+')':''))],...item.rows.map(row=>[row.title,row.score??'평가 불가',...row.values])]};
+  }):[];
+  return [...analysis,...charts,...toolResults,...(includeSimulations?studioSimulations():[]),...decisions,...data];
+}
+
+function studioStaleCheck(evidence) {
+  const byId=new Map(evidence.map(ref=>[ref.id,ref])),linked=scopedSources();
+  return ref=>needsRefresh(ref,linked)||!byId.has(ref.id)||byId.get(ref.id).isStale||byId.get(ref.id).version!==ref.version||
+    Boolean(ref.dependencies?.some(dep=>!byId.has(dep.id)||byId.get(dep.id).isStale||byId.get(dep.id).version!==dep.version));
+}
+
+function projectDecision() {
+  const evidence=studioEvidence({includeDecision:false,includeSimulations:false}),simulations=studioSimulations();
+  const stale=studioStaleCheck([...evidence,...simulations]);
+  return heading('해결안 및 의사결정',escape(activeProject().title))+
+    decisionView(readDecision(),{project:activeProject(),editing:decisionEditor,simulations,
+      evidence,sensitivity:decisionSensitivity,
+      stale:item=>[...item.evidenceRefs,...item.simulationRefs].some(stale),aiReady:state.config.claudeReady});
+}
+
+function handleStudioClick(item) {
+  const command=item.dataset.studioAction,id=item.dataset.key,project=activeProject();
+  if(!project) return;
+  try {
+    if(state.page==='decision') {
+      const saved=readDecision();
+      if(command==='decision-ai') {
+        state.assistant.open=true;renderFloatingAssistant();
+        const field=$('#floating-assistant textarea');
+        if(!field) {toast('마이페이지에서 AI Chat을 켜 주세요.');return;}
+        field.value='프로젝트 목표에 맞는 해결안과 평가 기준, 제약 및 검증할 위험을 제안해 주세요. 출처 없는 수치는 입력하지 말아 주세요.';
+        field.focus();return;
+      }
+      const [type,operation]=command.split('-');
+      if(operation==='edit') decisionEditor={type,id};
+      if(operation==='delete'&&confirm(type==='criterion'?'이 평가 기준을 삭제할까요?':'이 대안을 삭제할까요?')) {
+        const key=type==='criterion'?'criteria':'alternatives';
+        saved[key]=saved[key].filter(entry=>entry.id!==id);
+        if(!storage.writeProject(project.id,'decision-studio',saved)) return;
+        decisionEditor=null;
+      }
+      render();return;
+    }
+    if(state.page!=='reports') return;
+    const reports=readReports(),report=reports.find(value=>value.id===reportSelected)||reports.at(-1);
+    if(command==='report-open') {reportSelected=id;reportEditor=null;render();return;}
+    if(!report) return;
+    if(command==='report-section') {reportEditor=id;render();return;}
+    if(command==='report-ai') {
+      const section=report.sections.find(entry=>entry.id===id);
+      if(!section) return;
+      state.assistant.open=true;renderFloatingAssistant();
+      const field=$('#floating-assistant textarea');
+      if(!field) {toast('마이페이지에서 AI Chat을 켜 주세요.');return;}
+      field.value='보고서의 「'+section.title+'」 섹션 초안을 제안해 주세요. 확인된 근거와 검증할 가정을 구분하고, 검증되지 않은 수치를 만들지 말아 주세요.';
+      field.focus();return;
+    }
+    if(command==='report-ai-copy') {
+      const form=$('#studio-report-section');
+      const latest=assistantMessages('project:'+project.id).findLast(message=>message.role==='assistant');
+      if(!latest?.text||!form||form.dataset.key!==id) {toast('먼저 이 프로젝트의 AI Chat에서 본문 초안을 요청하세요.');return;}
+      if(form.elements.body.value.trim()&&!confirm('편집 중인 본문에 AI 답변을 추가할까요?')) return;
+      form.elements.body.value=[form.elements.body.value.trim(),latest.text].filter(Boolean).join('\n\n').slice(0,12000);
+      reportAiMarker={section:id,at:latest.at};
+      form.elements.body.focus();return;
+    }
+    if(command==='report-word'||command==='report-drive') {
+      const snapshot=report.versions.find(entry=>entry.version===Number(id));
+      if(!snapshot) return;
+      const name=normalizedFileName(snapshot.title.replace(/[\\/\u0000-\u001f\u007f]/g,' ').slice(0,95)+' v'+snapshot.version+'.docx');
+      const blob=createWorkspaceDocx(snapshot.title,reportSections(snapshot),{subtitle:snapshot.subtitle,date:snapshot.at.slice(0,10)});
+      if(command==='report-word') downloadBlob(name,blob);
+      else void storeCloudFile(name,blob,'reports').then(()=>toast('보고서를 Google Drive에 저장했습니다.')).catch(error=>toast('Drive 저장 실패 · '+error.message));
+      return;
+    }
+    let updated=report;
+    if(command==='report-add') {
+      if(report.sections.length>=30) throw new Error('보고서별 섹션은 최대 30개입니다.');
+      const section=newReportSection();
+      updated={...report,sections:[...report.sections,section]};reportEditor=section.id;
+    }
+    if(command==='report-delete') {
+      if(!confirm('보고서 초안에서 이 섹션을 삭제할까요?')) return;
+      updated=updateReportSection(report,id,'delete');
+      if(reportEditor===id) reportEditor=null;
+    }
+    if(command==='report-up'||command==='report-down') updated=updateReportSection(report,id,command.slice(7));
+    if(command==='report-version') updated={...report,versions:[...report.versions,reportSnapshot(report)]};
+    if(updated!==report&&storage.writeProject(project.id,'report-studio',reports.map(entry=>entry.id===report.id?updated:entry))) render();
+  } catch(error) {toast(error.message);}
+}
+
+function handleStudioSubmit(form) {
+  const project=activeProject();
+  if(!project) return;
+  const formData=new FormData(form),fields=Object.fromEntries(formData),id=form.dataset.key;
+  try {
+    if(state.page==='decision') {
+      const saved=readDecision();
+      if(form.id==='studio-criterion') {
+        if(!id&&saved.criteria.length>=12) throw new Error('평가 기준은 최대 12개입니다.');
+        const item=buildCriterion(fields,id||undefined);
+        if(id&&saved.criteria.find(entry=>entry.id===id)?.unit!==item.unit) {
+          for(const alternative of saved.alternatives) delete alternative.values[id];
+        }
+        saved.criteria=id?saved.criteria.map(entry=>entry.id===id?item:entry):[...saved.criteria,item];
+      } else if(form.id==='studio-alternative') {
+        if(!id&&saved.alternatives.length>=30) throw new Error('대안은 최대 30개입니다.');
+        const previous=saved.alternatives.find(entry=>entry.id===id);
+        const item=buildAlternative({...fields,evidence:formData.getAll('evidence')},saved.criteria,
+          studioEvidence({includeDecision:false,includeSimulations:false}),studioSimulations(),previous);
+        saved.alternatives=previous?saved.alternatives.map(entry=>entry.id===id?item:entry):[...saved.alternatives,item];
+      } else if(form.id==='studio-select') {
+        const stale=studioStaleCheck(studioEvidence({includeDecision:false}));
+        const snapshot=snapshotDecision(saved,fields.alternative,fields.reason);
+        const scoredIds=new Set(snapshot.rows.filter(row=>row.score!==null).map(row=>row.id));
+        if(saved.alternatives.some(item=>scoredIds.has(item.id)&&[...item.evidenceRefs,...item.simulationRefs].some(stale)))
+          throw new Error('비교에 사용한 대안의 갱신이 필요한 근거를 검토하세요.');
+        saved.history.push(snapshot);
+      } else if(form.id==='studio-sensitivity') {
+        decisionSensitivity={id:fields.criterion,weight:Number(fields.weight)};render();return;
+      } else return;
+      if(storage.writeProject(project.id,'decision-studio',saved)) {decisionEditor=null;decisionSensitivity=null;render();}
+      return;
+    }
+    if(state.page!=='reports') return;
+    const reports=readReports(),report=reports.find(entry=>entry.id===reportSelected)||reports.at(-1);
+    let updated=report;
+    if(form.id==='studio-report-new') {
+      if(reports.length>=20) throw new Error('프로젝트별 보고서는 최대 20개입니다.');
+      updated=newReport(fields.title,fields.type);
+    } else {
+      if(!report||!fields.title?.trim()) throw new Error('제목을 입력하세요.');
+      if(form.id==='studio-report-title') updated={...report,title:fields.title.trim().slice(0,120),subtitle:fields.subtitle.trim().slice(0,120)};
+      else if(form.id==='studio-report-section') {
+        const current=report.sections.find(entry=>entry.id===id);
+        if(!current) return;
+        const choices=studioEvidence(),retain=new Map(current.evidence.map(ref=>[ref.id,ref]));
+        const evidence=formData.getAll('evidence').map(ref=>formData.has('refresh')?
+          choices.find(item=>item.id===ref)||retain.get(ref):retain.get(ref)||choices.find(item=>item.id===ref)).filter(Boolean);
+        const section={...current,title:fields.title.trim().slice(0,120),body:fields.body.slice(0,12000),references:fields.references.slice(0,2500),evidence,updatedAt:new Date().toISOString(),
+          ...(reportAiMarker?.section===id?{author:'user-reviewed-ai',aiAt:reportAiMarker.at}:{})};
+        updated={...report,sections:report.sections.map(entry=>entry.id===id?section:entry)};
+      } else return;
+    }
+    const next=form.id==='studio-report-new'?[...reports,updated]:reports.map(entry=>entry.id===updated.id?updated:entry);
+    if(storage.writeProject(project.id,'report-studio',next)) {reportSelected=updated.id;reportEditor=null;reportAiMarker=null;render();}
+  } catch(error) {toast(error.message);}
 }
 
 function budgetDocument(model,result) {
@@ -1233,13 +1506,14 @@ function render() {
   const metrics=plan?dashboardMetrics(plan,researchSources(plan)):null;
   const pages={'workspace-home':workspaceHome,'project-overview':projectOverview,'workspace-missing':workspaceMissing,
     dashboard:()=>activeProject()&&activeProfile()?.type!=='sample'?projectOverview():welcome.dashboardIntro(state.profile)+dashboard(plan,metrics),data:dataHub,geography,simulation,budget:budgetOptimization,
-    blindspots:blindspotPage,discover:discoveryPage,research:()=>activeProject()?projectWorkflow():researchPage(),ai:()=>activeProject()?heading('AI 대화','이 프로젝트의 대화는 오른쪽 아래 AI Chat에서 확인할 수 있습니다.',action('AI Chat 열기','assistant-open')):aiWorkspace(),comparison:comparisonPage,reports:()=>isBudget()?specialistView():activeProject()?projectReports():reports(),performance:performancePage,
+    blindspots:blindspotPage,discover:discoveryPage,research:()=>activeProject()?projectWorkflow():researchPage(),ai:()=>activeProject()?heading('AI 대화','이 프로젝트의 대화는 오른쪽 아래 AI Chat에서 확인할 수 있습니다.',action('AI Chat 열기','assistant-open')):aiWorkspace(),comparison:comparisonPage,reports:()=>activeProject()?projectReports():reports(),decision:projectDecision,performance:performancePage,
     'project-specialist':specialistView,'module-disabled':()=>heading('사용할 수 없는 프로젝트 기능','프로젝트 설정에서 사용할 기능을 선택하세요.',action('프로젝트 설정','project-settings')),
     profile:()=>welcome.profileView(canOpen(state.profile)?state.profile:null,{enabled:state.assistant.preferences.enabled,creditLabel:creditLabel(state.assistant.wallet)},auth)+workCard('저장소 및 동기화','<div data-cloud-summary="full"></div>')};
   if (!Object.hasOwn(topicOptions(),state.topic)) state.topic='aging';
   const geoNotice=['geography','simulation'].includes(state.page)&&pendingGeoSources().length?
     workCard('원본 범위 지역 지표',`<p>연결된 원본 데이터셋의 지역 지표를 전체 조건에서 계산합니다.</p>${action('연결 자료 지역 집계','dataset-geography')}`):'';
   $('#main').innerHTML=geoNotice+pages[state.page]();
+  if(state.page==='decision') drawDecisionRadar($('#decision-radar'),readDecision());
   renderStorage();
   if ($('#map')) mountMap($('#map'),rows(),state.topic,current()?.name,chooseDistrict,state.config.naverId,topicInfo(),state.input);
   if ($('#task-map')) {
@@ -1628,6 +1902,7 @@ let pendingApi, registerNonce=0, driveSourceRef=null;
 function openRegistration(method='') {
   pendingApi=null;
   registerNonce++;
+  registrationCatalog=null;
   const dialog=$('#dialog');
   if (!method) {
     dialog.innerHTML=`<div class="dialog-head"><div><h2 id="dialog-title">새로운 데이터 등록</h2><p>분석에 사용할 자료의 등록 방식을 선택하세요.</p></div><button type="button" class="close" data-action="close" aria-label="닫기">×</button></div>
@@ -1679,7 +1954,7 @@ async function fetchRows(form) {
 
 async function register(formElement, test=false) {
   const method=formElement.dataset.method, form=new FormData(formElement), status=$('#register-status');
-  const nonce=registerNonce,profileId=state.activeProfileId,projectId=activeProject()?.id;
+  const nonce=registerNonce,profileId=state.activeProfileId,projectId=activeProject()?.id,official=registrationCatalog;
   const previous=formElement.dataset.refreshId?state.sources.find(source=>source.id===formElement.dataset.refreshId&&source.type==='API'):null;
   for (const button of formElement.querySelectorAll('button')) button.disabled=true;
   status.textContent=test?'연결 확인 중…':'데이터 확인 중…';
@@ -1712,14 +1987,27 @@ async function register(formElement, test=false) {
     if (registerNonce!==nonce || !$('#dialog').open||state.activeProfileId!==profileId||activeProject()?.id!==projectId) return;
     const name=String(form.get('title')).trim();
     if (!name) throw new Error('데이터 이름을 입력해 주세요.');
+    if(official&&(!loaded.rows.length||loaded.rows.length>10000))
+      throw new Error('검색 결과 간편 등록은 1~10,000행을 지원합니다. 큰 파일은 CSV·Excel 분석에서 등록하세요.');
     const now=new Date().toISOString();
+    const officialFields=official&&(method==='file'||form.get('endpoint')===official.api)?
+      {catalogId:official.id,officialDetail:official.detail,officialCheckedAt:official.checkedAt}:null;
     const source={...previous,id:previous?.id||crypto.randomUUID(),profileId:state.activeProfileId,visibility:'profile',origin:method,sample:false,
-      provenance:{provider:String(form.get('provider')).trim()||'사용자 등록',registeredAt:previous?.createdAt||now},version:(previous?.version||0)+1,createdAt:previous?.createdAt||now,updatedAt:now,
+      provenance:{provider:String(form.get('provider')).trim()||'사용자 등록',registeredAt:previous?.createdAt||now,...officialFields},version:(previous?.version||0)+1,createdAt:previous?.createdAt||now,updatedAt:now,
       name,type,category:String(form.get('category')),provider:String(form.get('provider')).trim()||'사용자 등록',rows:loaded.rows,raw:loaded.raw,
       originalFormat:method==='api'?String(form.get('format')):type, originalName:method==='file'?form.get('file').name:'',
       ...(driveSourceRef?.nonce===nonce?{cloudRef:driveSourceRef.file}:{}),size:method==='file'?form.get('file').size:new Blob([loaded.raw]).size};
     if(method==='api') source.api={origin:new URL(form.get('endpoint')).origin,method:'GET',format:String(form.get('format')),path:String(form.get('path')||''),
       authMode:String(form.get('auth')),lastSuccess:now};
+    if(officialFields&&!source.cloudRef&&ownedProfile()&&cloudSync?.settings().mode==='drive') {
+      const extension=String(source.originalFormat).toLowerCase();
+      const original=method==='file'?form.get('file'):new Blob([loaded.raw],{type:'application/json'});
+      const fileName=method==='file'?original.name:name.replace(/[\\/\u0000-\u001f\u007f]/g,' ')+'.'+extension;
+      const head=await storeCloudFile(fileName,original);
+      if(registerNonce!==nonce||!$('#dialog').open||state.activeProfileId!==profileId||activeProject()?.id!==projectId) return;
+      source.cloudRef=head;
+      source.originalName=head.name;
+    }
     const detected=sourceMapping(source);
     const extra=numericColumns(source).filter(key=>!Object.values(detected).includes(key));
     const hasStandard=['heat','care','population','senior','facilities'].some(field=>detected[field]);
@@ -1803,7 +2091,7 @@ function moduleOptions(enabled) {
 
 function projectSettings() {
   const project=activeProject(),dialog=$('#dialog');
-  dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">프로젝트 설정</h2>${action('닫기','close')}</div><form class="form" id="project-settings-form"><label>목표<textarea name="objective" maxlength="500">${escape(project.objective)}</textarea></label>${moduleOptions(project.enabledModules)}<button class="btn primary">저장</button></form>`;
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">프로젝트 설정</h2>${action('닫기','close')}</div><form class="form" id="project-settings-form"><label>목표<textarea name="objective" maxlength="500">${escape(project.objective)}</textarea></label>${moduleOptions(projectMenu(project).map(item=>item.requiredModule).filter(Boolean))}<button class="btn primary">저장</button></form>`;
   dialog.showModal();
 }
 
@@ -1860,22 +2148,45 @@ document.addEventListener('click',event=>{
   const {action:act,topic,selectDistrict,filter,source,report,method,welcomeExample,section:sidebarSection}=item.dataset;
   const {studioLoad,studioClone,studioDelete,kpi}=item.dataset;
   if(item.dataset.storageAction) {void storageAction(item);return;}
+  if(item.dataset.studioAction) {handleStudioClick(item);return;}
   if(item.dataset.needEdit!==undefined) {openRequirement(item.dataset.needEdit);return;}
   if(item.dataset.catalogNeed!==undefined) {
     const candidate=catalogState.records?.[Number(item.dataset.catalogNeed)];
     if(candidate) openRequirement('',candidate);
     return;
   }
-  if(item.dataset.catalogRegister!==undefined) {
-    const candidate=catalogState.records?.[Number(item.dataset.catalogRegister)];
-    if(!candidate||!/^https:\/\/api\.worldbank\.org\/v2\/country\/KOR\/indicator\/[A-Z0-9.]+\?format=json&source=2&per_page=100$/.test(candidate.api)) return;
-    openRegistration('api');
+  if(item.dataset.catalogAi!==undefined) {
+    state.assistant.open=true;renderFloatingAssistant();
+    const input=$('#floating-assistant textarea');
+    if(!input) {toast('마이페이지에서 AI Chat을 켜 주세요.');return;}
+    input.value='프로젝트 목표와 자료 요구사항에 맞는 공식 제공처, 검색어, 지역, 기간, 필요 열, 단위, 결합 키와 분석 방법을 제안해 주세요. 존재 확인이 되지 않은 데이터명, 다운로드 URL, API 주소는 제안하지 마세요.';
+    input.focus();return;
+  }
+  if(item.dataset.catalogCompare!==undefined) {
+    const candidate=catalogState.records?.[Number(item.dataset.catalogCompare)],project=activeProject();
+    if(!candidate||!project) return;
+    const dialog=$('#dialog'),sources=scopedSources().filter(source=>!legacyPreview(source));
+    dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">결합 조건 검토</h2>${action('닫기','close')}</div>
+      <p>${escape(candidate.title)} · ${escape(candidate.coverage||'기간 확인 필요')} · ${escape(candidate.region||'지역 확인 필요')}</p>
+      ${workTable(['보유 데이터셋','등록 범위','열 후보'],sources.map(source=>[escape(source.name),escape(datasetRange(source)),escape(datasetColumns(source).slice(0,30).join(', '))]))}
+      <p class="note">외부 자료를 등록한 뒤 실제 열, 지역 코드와 기준일 값을 비교해 결합 가능성을 확인하세요.</p>`;
+    if(!dialog.open) dialog.showModal();
+    return;
+  }
+  if(item.dataset.catalogRegister!==undefined||item.dataset.catalogFile!==undefined) {
+    const api=item.dataset.catalogRegister!==undefined;
+    const candidate=catalogState.records?.[Number(api?item.dataset.catalogRegister:item.dataset.catalogFile)];
+    if(!candidate||(api&&!/^https:\/\/api\.worldbank\.org\/v2\/country\/KOR\/indicator\/[A-Z0-9.]+\?format=json&source=2&per_page=100$/.test(candidate.api))) return;
+    openRegistration(api?'api':'file');
+    registrationCatalog=candidate;
     const form=$('#register-form');
     form.elements.title.value=candidate.title.slice(0,100);
-    form.elements.provider.value='World Bank · 대한민국';
-    form.elements.endpoint.value=candidate.api;
-    form.elements.format.value='JSON';
-    form.elements.path.value='1';
+    form.elements.provider.value=(candidate.organization||candidate.provider).slice(0,70);
+    if(api) {
+      form.elements.endpoint.value=candidate.api;
+      form.elements.format.value='JSON';
+      form.elements.path.value='1';
+    }
     return;
   }
   if(item.dataset.proposalProject!==undefined) {
@@ -2356,20 +2667,45 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
+  if(form.dataset?.catalogAttach!==undefined) {
+    event.preventDefault();
+    const project=activeProject(),candidate=catalogState.records?.[Number(form.dataset.catalogAttach)];
+    if(!project||!candidate) return;
+    const id=new FormData(form).get('requirement'),items=requirementsOf(project);
+    if(!items.some(item=>item.id===id)) return;
+    const next=items.map(item=>item.id===id?{...item,
+      status:!item.datasetId&&['미확보','검색 중'].includes(item.status)?'후보 발견':item.status,
+      catalogCandidate:{id:candidate.id,title:candidate.title,detail:candidate.detail,checkedAt:candidate.checkedAt}}:item);
+    if(persistWorkspace(updateProject(state.workspace,project.id,{dataRequirements:next}))) render();
+    return;
+  }
+  if(form.id.startsWith('studio-report-')||['studio-criterion','studio-alternative','studio-select','studio-sensitivity'].includes(form.id)) {
+    event.preventDefault();handleStudioSubmit(form);return;
+  }
   if(form.id==='catalog-search') {
     event.preventDefault();
     if(catalogState.busy) return;
-    const query=String(new FormData(form).get('q')).trim();
+    const fields=Object.fromEntries(new FormData(form)),query=fields.q.trim();
+    const filters={provider:fields.provider,region:fields.region.trim(),year:fields.year,auth:fields.auth,format:fields.format};
     const controller=new AbortController();
-    catalogJob=controller;catalogState={query,busy:true};render();
+    catalogJob=controller;catalogState={query,...filters,busy:true};render();
     try {
-      const response=await fetch('/api/dataset-search?'+new URLSearchParams({q:query}),{
+      const response=await fetch('/api/dataset-search?'+new URLSearchParams({q:query,provider:filters.provider}),{
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])
       });
       const result=await response.json();
       if(!response.ok) throw new Error(result.error||'데이터 검색에 실패했습니다.');
-      if(!controller.signal.aborted) catalogState={query,records:result.records,partial:result.partial,done:true};
-    } catch(error) {if(!controller.signal.aborted) catalogState={query,error:error.message};}
+      const records=result.records.filter(record=>
+        (!filters.auth||record.authRequired===(filters.auth==='yes'))&&(!filters.format||record.format===filters.format)&&
+        (!filters.region||[record.region,record.title,record.description].some(value=>value?.toLowerCase().includes(filters.region.toLowerCase())))&&
+        (!filters.year||(record.start&&record.end&&record.start.slice(0,4)<=filters.year&&record.end.slice(0,4)>=filters.year)));
+      if(!controller.signal.aborted) {
+        catalogState={query,...filters,records,providers:result.providers,partial:result.partial,done:true};
+        const project=activeProject();
+        if(project) storage.writeProject(project.id,'dashboard',{...storage.readProject(project.id,'dashboard',{}),
+          catalogSearch:{query,count:records.length,at:new Date().toISOString()}});
+      }
+    } catch(error) {if(!controller.signal.aborted) catalogState={query,...filters,error:error.message};}
     finally {
       if(catalogJob===controller) catalogJob=null;
       if(!controller.signal.aborted) render();
@@ -2385,7 +2721,10 @@ document.addEventListener('submit',async event=>{
     if(!form.dataset.key&&items.length>=50) {toast('프로젝트별 요구사항은 최대 50개입니다.');return;}
     try {
       const source=scopedSources().find(item=>item.id===fields.datasetId&&!legacyPreview(item));
-      const record=buildRequirement({...fields,required:input.has('required')},{id,source});
+      const existing=items.find(item=>item.id===id);
+      const candidate=existing?.catalogCandidate||(!existing&&requirementCatalog?.project===project.id?requirementCatalog:null);
+      const record={...buildRequirement({...fields,required:input.has('required')},{id,source}),
+        ...(candidate?{catalogCandidate:{id:candidate.id,title:candidate.title,detail:candidate.detail,checkedAt:candidate.checkedAt}}:{})};
       const next=items.some(item=>item.id===id)?items.map(item=>item.id===id?record:item):[...items,record];
       if(persistWorkspace(updateProject(state.workspace,project.id,{dataRequirements:next}))) {$('#dialog').close();render();}
     } catch(error) {toast(error.message);}
@@ -2506,6 +2845,18 @@ document.addEventListener('submit',async event=>{
     const ids=Object.keys(storage.readProject(project.id,'analysis-results',{}));
     const analysisWidgets=new FormData(form).getAll('widget').filter(id=>ids.includes(id));
     if(storage.writeProject(project.id,'dashboard',{...storage.readProject(project.id,'dashboard',{}),analysisWidgets})) render();
+    return;
+  }
+  if(form.id==='studio-widgets') {
+    event.preventDefault();
+    const project=activeProject();
+    if(!project) return;
+    const configured=new FormData(form);
+    const ordered=['data','catalog','ai','decision','simulation','reports','updates','next'].flatMap(id=>{
+      const position=Number(configured.get(id));
+      return Number.isInteger(position)&&position>=1&&position<=8?[{id,position}]:[];
+    }).sort((a,b)=>a.position-b.position).map(item=>item.id);
+    if(storage.writeProject(project.id,'dashboard',{...storage.readProject(project.id,'dashboard',{}),studioWidgets:ordered})) render();
     return;
   }
   if (form.id==='project-link-source') {

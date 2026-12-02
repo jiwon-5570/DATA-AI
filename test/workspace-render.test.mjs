@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createSampleWorkspaceInstance} from '../public/samples/daegu-profile.js';
 import {createProfile,createProject} from '../public/workspace/models.js';
 import {projectRoute} from '../public/core/router.js';
+import worker from '../worker/index.js';
 
 test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더링된다',async()=>{
   const demo=createSampleWorkspaceInstance('render-check');
@@ -14,15 +15,19 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   }});
   const elements=new Map();
   const element=key=>{
-    if (key.startsWith('#')&&!['#sidebar','#main','#topbar','#dialog','#toast','#floating-assistant'].includes(key)) return null;
+    if (key.startsWith('#')&&!['#sidebar','#main','#topbar','#dialog','#toast','#floating-assistant','#welcome-result'].includes(key)) return null;
     if (!elements.has(key)) elements.set(key,{innerHTML:'',addEventListener(){},querySelector(){return null;},focus(){}});
     return elements.get(key);
   };
-  globalThis.document={body:{classList:{toggle(){}}},querySelector:element,addEventListener(){}};
-  globalThis.location={hash:'#projects'};
   const listeners={};
+  globalThis.document={body:{classList:{toggle(){}}},querySelector:element,addEventListener:(name,fn)=>listeners[name]=fn};
+  globalThis.location={hash:'#projects'};
   globalThis.window={addEventListener:(name,fn)=>listeners[name]=fn,scrollTo(){}};
-  globalThis.fetch=async()=>Response.json({user:null,claudeReady:false,naverId:''});
+  let reply;
+  globalThis.fetch=(url)=>{
+    if (url==='/api/discover') return new Promise(resolve=>{reply=resolve;});
+    return Promise.resolve(Response.json({user:null,claudeReady:true,naverId:''}));
+  };
   await import('../public/app.js');
   assert.match(element('#main').innerHTML,/새 프로젝트 시작/);
   const show=(profile,project,section)=>{
@@ -44,4 +49,37 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   assert.doesNotMatch(custom,/CITY TWIN AI|행정과제 발굴|대구 남구/);
   assert.doesNotMatch(element('#sidebar').innerHTML,/CITY TWIN AI|행정과제 발굴|정책 시뮬레이션/);
   assert.match(show(personal,blank,'simulation'),/사용할 수 없는 프로젝트 기능/);
+  location.hash='#home';
+  listeners.hashchange();
+  const submit=()=>listeners.submit({target:{id:'welcome-demo',elements:{question:{value:'싱크홀을 미리 예측하고 싶어'}}},preventDefault(){}});
+  const pending=submit();
+  assert.match(element('#main').innerHTML,/싱크홀 위험 구간의 점검 우선순위/);
+  assert.match(element('#main').innerHTML,/AI 제안이 도착하면/);
+  reply(Response.json({error:'Claude timeout'},{status:502}));
+  await pending;
+  assert.match(element('#main').innerHTML,/다시 탐색할 수 있습니다/);
+  const retry=submit();
+  reply(Response.json({plans:[{title:'도로 구간 점검 계획',missing:['신고 이력'],how:'시점별 비교',output:'점검표'}]}));
+  await retry;
+  assert.match(element('#main').innerHTML,/AI 분석 제안[\s\S]*도로 구간 점검 계획/);
+  assert.doesNotMatch(element('#main').innerHTML,/다시 탐색할 수 있습니다/);
+});
+
+test('홈 탐색 API는 화면에 필요한 필드만 제공하는 Claude 응답을 받는다',async()=>{
+  const original=globalThis.fetch;
+  try {
+    globalThis.fetch=async (_url,options)=>{
+      const request=JSON.parse(options.body);
+      assert.equal(request.max_tokens,420);
+      assert.deepEqual(JSON.parse(request.messages[0].content),{question:'싱크홀을 미리 예측하고 싶어'});
+      return Response.json({content:[{type:'text',text:JSON.stringify({plans:[
+        {title:'도로 점검',missing:['신고 이력'],how:'구간별 비교',output:'점검표'}
+      ]})}]});
+    };
+    const response=await worker.fetch(new Request('http://localhost/api/discover',{method:'POST',body:JSON.stringify({
+      surface:'home',mode:'problem',question:'싱크홀을 미리 예측하고 싶어',sources:[],joins:[]
+    })}),{ANTHROPIC_API_KEY:'test-only'});
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).plans[0].title,'도로 점검');
+  } finally {globalThis.fetch=original;}
 });

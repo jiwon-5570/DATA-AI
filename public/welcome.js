@@ -4,6 +4,24 @@ export const examples = [
   {label:'소상공인 입지 분석', question:'소형 카페를 열 후보 상권 두 곳을 데이터로 비교하고 싶어요.', title:'두 후보 상권의 카페 입지 조건 비교', missing:['시간대별 유동인구','기존 카페와 경쟁 점포 분포','임대료와 영업일·시간'], how:'같은 거리 범위와 기간으로 후보 상권을 맞춰 유동인구와 경쟁 점포 밀도를 비교한 뒤 고정비를 검토합니다.', output:'후보 상권 비교표와 현장 조사 목록'}
 ];
 
+export function starterPlan(question) {
+  if (/싱크\s*홀|땅꺼짐|지반\s*(?:침하|함몰)/i.test(question)) {
+    return {
+      title:'싱크홀 위험 구간의 점검 우선순위 정하기',
+      missing:['지반침하 신고 위치와 발생일, 과거 지하공동 조사 결과','상·하수관 위치, 설치 연도, 파손·보수 이력','굴착 공사 위치와 기간, 침수 이력과 지반 정보'],
+      how:'도로 구간별로 과거 신고와 관로·굴착 이력을 겹쳐 점검 후보를 고릅니다. 이전 기간의 이력으로 순위를 만든 뒤, 이후 실제 신고와 비교하고 현장 조사로 확인합니다.',
+      output:'현장 점검 후보 지도와 확인 항목. 발생 위치나 시점을 확정하려면 현장 조사와 추가 검증이 필요합니다.',
+      reference:{label:'국토교통부 지반침하 예방 점검 자료',href:'https://www.molit.go.kr/USR/NEWS/m_71/dtl.jsp?id=95090197'}
+    };
+  }
+  return {
+    title:'질문을 검증할 데이터부터 정리하기',
+    missing:['문제의 크기를 측정할 핵심 지표','비교 대상별 현황 자료','자료의 기준 기간과 수집 조건'],
+    how:'질문을 관측할 수 있는 지표로 바꾸고, 동일한 조건의 대상과 기간을 정해 값의 차이를 비교합니다.',
+    output:'데이터 수집 목록과 비교 계획'
+  };
+}
+
 export const cityTwinProject = {
   id:'sample-daegu-namgu',
   title:'CITY TWIN AI',
@@ -58,11 +76,11 @@ export function welcomeViews({escape, icon, action}) {
               <label for="welcome-question">${icon('ai',21)} 어떤 문제를 해결하고 싶나요?</label>
               <textarea id="welcome-question" name="question" rows="3" ${demo.busy?'readonly':''} maxlength="1000" required placeholder="예: 대학생의 통학 시간이 수업 지각과 관련 있는지 알아보고 싶어요.">${escape(demo.question)}</textarea>
               <div class="welcome-examples" aria-label="체험 예시">${examples.map((example,index)=>`<button class="btn" type="button" data-welcome-example="${index}" ${demo.busy?'disabled':''}>${escape(example.label)}</button>`).join('')}</div>
-              <div class="welcome-demo-footer"><span>${demo.busy?'분석 계획을 만드는 중이에요.':'무료 체험'}</span><button class="btn primary" ${demo.busy?'disabled':''}>${demo.busy?'탐색 중…':'AI 탐색하기'}</button></div>
+              <div class="welcome-demo-footer"><span>${demo.busy?'AI 제안을 요청하고 있어요.':'무료 체험'}</span><button class="btn primary" type="submit" ${demo.busy?'disabled':''}>${demo.busy?'탐색 중…':'AI 탐색하기'}</button></div>
             </form>
           </div>
         </section>
-        <div class="welcome-result" id="welcome-result" aria-live="polite" aria-busy="${demo.busy}" tabindex="-1">${demo.result?result(demo):''}</div>
+        <div class="welcome-result" id="welcome-result" aria-live="polite" tabindex="-1">${demo.result?result(demo):''}</div>
         <section class="welcome-paths" aria-label="탐색 방식">
           <article><span class="tile blue">${icon('search',20)}</span><div><h2>질문에서 시작</h2><p>필요한 데이터와 검증 방법을 정리해 조사 계획을 만듭니다.</p></div></article>
           <article><span class="tile teal">${icon('database',20)}</span><div><h2>보유 데이터에서 시작</h2><p>파일이나 API를 연결하고 현재 자료로 조사할 수 있는 과제를 찾습니다.</p></div></article>
@@ -108,6 +126,8 @@ export function welcomeViews({escape, icon, action}) {
     return `<section class="card welcome-plan"><div class="welcome-plan-title"><span>${demo.engine}</span><h2>${escape(plan.title)}</h2></div>
       <div class="welcome-plan-grid"><div><h3>찾아볼 데이터</h3><ul>${plan.missing.map(item=>'<li>'+escape(item)+'</li>').join('')}</ul></div>
       <div><h3>분석 방법</h3><p>${escape(plan.how)}</p></div><div><h3>만들 결과물</h3><p>${escape(plan.output)}</p></div></div>
+      ${demo.status?'<p class="note">'+escape(demo.status)+'</p>':''}
+      ${plan===demo.starter&&plan.reference?`<p class="note"><a href="${escape(plan.reference.href)}" target="_blank" rel="noopener noreferrer">${escape(plan.reference.label)}</a></p>`:''}
       ${demo.local?`<div class="welcome-plan-footer">${action('CITY TWIN AI 프로젝트 열기','welcome-map')}</div>`:''}</section>`;
   }
   function setup(draft,index,editing) {

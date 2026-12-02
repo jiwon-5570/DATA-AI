@@ -1,4 +1,4 @@
-import {cityTwinProject, examples, welcomeViews, welcomeTopics} from './welcome.js';
+import {cityTwinProject, examples, starterPlan, welcomeViews, welcomeTopics} from './welcome.js';
 import {stages, solutionFields, researchState, joinEvidence, stageStatus, draftSolution, researchMarkdown} from './research.js';
 import {topics, sampleSources, dataset, metric, formatNumber as fmt, parseRows, columns, csvQuote, fieldLabels, sourceMapping, numericColumns, getSourceData, decodeTable} from './data.js';
 import {mountMap} from './map.js';
@@ -2004,6 +2004,12 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
+  if (form.id==='welcome-demo') {
+    event.preventDefault();
+    const question=form.elements.question.value.trim();
+    if (!question) {toast('해결하고 싶은 문제를 입력해 주세요.');return;}
+    return runWelcomeDemo(question);
+  }
   if(['cloud-migration','cloud-upload','cloud-replace','cloud-restore-file'].includes(form.id)) {
     event.preventDefault();
     if(cloudSync) void submitStorage(form);
@@ -2139,13 +2145,6 @@ document.addEventListener('submit',async event=>{
     const variables=Object.fromEntries(module.fields.map(([key])=>[key,Number(data.get(key))]));
     try {state.studio.variables=variables;state.studio.scenarioName=String(data.get('scenarioName')).trim()||module.title;state.district=String(data.get('district'));state.studio.result=calculatePolicy(state.studio.type,variables);saveStudio();render();}
     catch(error){toast(error.message);}
-    return;
-  }
-  if (form.id==='welcome-demo') {
-    event.preventDefault();
-    const question=String(new FormData(form).get('question')).trim();
-    if (!question) {toast('해결하고 싶은 문제를 입력해 주세요.');return;}
-    runWelcomeDemo(question);
     return;
   }
   if (form.id==='welcome-setup') {
@@ -2284,30 +2283,33 @@ async function runWelcomeDemo(question) {
   const demo=state.demo;
   if (demo.busy) return;
   const example=examples.find(item=>item.question===question);
-  const local=Boolean(example?.local);
-  Object.assign(demo,{question,busy:true,result:null,local});
+  const starter=example||starterPlan(question);
+  const requestAI=!example&&state.config.claudeReady;
+  Object.assign(demo,{question,busy:requestAI,result:starter,starter,local:Boolean(example?.local),
+    engine:example?'예시 분석 계획':'기본 탐색 가이드',status:requestAI?'기본 계획을 먼저 표시했어요. AI 제안이 도착하면 이 결과가 갱신됩니다.':''});
   render();
-  let plan=example, engine='예시 분석 계획';
-  if (!example&&state.config.claudeReady) {
-    try {
-      const response=await fetch('/api/discover',{method:'POST',headers:{'content-type':'application/json'},
-        body:JSON.stringify({surface:'home',mode:'problem',question,sources:[],joins:[]})});
-      const payload=await response.json();
-      if (response.ok&&payload.plans?.length) {
-        plan=payload.plans[0];
-        engine='AI 분석 제안';
-      }
-    } catch { /* Use the starter plan when the AI request is unavailable. */ }
+  $('#welcome-result')?.focus();
+  if (!requestAI) return;
+  try {
+    const response=await fetch('/api/discover',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({surface:'home',mode:'problem',question,sources:[],joins:[]}),signal:AbortSignal.timeout(28000)});
+    const payload=await response.json();
+    const plan=payload.plans?.[0];
+    if (!response.ok||![plan?.title,plan?.how,plan?.output].every(value=>typeof value==='string'&&value.trim())||
+        !Array.isArray(plan.missing)||!plan.missing.length) throw new Error('AI 탐색 결과 없음');
+    Object.assign(demo,{result:plan,engine:'AI 분석 제안',status:''});
+  } catch {
+    demo.status='AI 제안을 받지 못해 기본 탐색 가이드를 표시하고 있어요. 다시 탐색할 수 있습니다.';
+  } finally {
+    demo.busy=false;
+    if (state.page==='home') {
+      const focused=document.activeElement;
+      const resultFocused=focused===$('#welcome-result');
+      const linkFocused=focused?.closest?.('#welcome-result a');
+      render();
+      if (resultFocused||linkFocused) $('#welcome-result')?.focus({preventScroll:true});
+    }
   }
-  if (!plan) {
-    plan={title:'질문을 검증할 데이터부터 정리하기',
-      missing:['문제의 크기를 측정할 핵심 지표','비교 대상별 현황 자료','자료의 기준 기간과 수집 조건'],
-      how:'질문을 관측할 수 있는 지표로 바꾸고, 동일한 조건의 대상과 기간을 정해 값의 차이를 비교합니다.',
-      output:'데이터 수집 목록과 비교 계획'};
-    engine='기본 탐색 가이드';
-  }
-  Object.assign(demo,{busy:false,result:plan,engine});
-  if (state.page==='home') {render();$('#welcome-result').focus();}
 }
 
 async function submitAuth(form) {

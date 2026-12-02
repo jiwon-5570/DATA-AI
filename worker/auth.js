@@ -85,4 +85,8 @@ async function handleAuth(request,db,path) {
     return authJson({error:'계정 처리에 실패했습니다. 서버 설정을 확인해 주세요.'},503);
   }
 }
-export {handleAuth,sessionUser};
+const authSessionBinding=async request=>{
+  const token=readToken(request);
+  return token?tokenHash(token):null;
+};
+export {handleAuth,sessionUser,authSessionBinding};

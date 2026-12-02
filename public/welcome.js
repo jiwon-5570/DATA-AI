@@ -16,6 +16,7 @@ const steps = [
   ['무엇을 하고 싶으신가요?', '가장 먼저 해보고 싶은 일을 골라 주세요.'],
   ['어떤 분야에서 활동하고 계신가요?', '현재 활동에 해당하는 항목을 모두 선택할 수 있어요.'],
   ['어떤 분야에 관심이 있나요?', '관심 분야와 세부 주제를 골라 맞춤 탐색의 출발점을 정해 보세요.'],
+  ['어디에 작업공간을 저장할까요?', '개인 클라우드를 선택하면 마이페이지에서 Google Drive 연결과 이전 범위를 설정할 수 있습니다.'],
   ['무엇을 이루고 싶으신가요?', '아직 구체적인 계획이 없어도 괜찮아요.'],
   ['데이터를 어떻게 활용하고 계신가요?', '데이터 경험과 보유 자료, 원하는 AI 작업 방식을 알려 주세요.'],
   ['나만의 작업공간을 시작할 준비가 됐어요', '입력한 설정을 확인하고 통합 대시보드로 이동하세요.']
@@ -117,6 +118,7 @@ export function welcomeViews({escape, icon, action}) {
       ()=>field('관심 분야',choice('interests',Object.keys(areas),draft.interests,true))+
         Object.entries(areas).filter(([name])=>draft.interests?.includes(name)).map(([name,items])=>field(escape(name)+' 세부 분야',choice('details',items,draft.details,true))).join('')+
         `<label class="welcome-field">직접 입력 <input name="custom" value="${escape(draft.custom)}" maxlength="100" placeholder="예: 로봇 센서 실험"></label>`,
+      ()=>field('저장 방식',choice('storageMode',['개인 클라우드에 저장할래요','현재 기기에만 저장할래요','나중에 설정할래요'],draft.storageMode||'나중에 설정할래요'))+'<p class="note">권장 클라우드 · Google Drive. OneDrive와 Dropbox는 지원 예정입니다.</p>',
       ()=>`<label class="welcome-field">나의 목표 <textarea rows="4" name="goal" maxlength="500" placeholder="${draft.roles?.includes('대학생·대학원생')?'예: 팀 프로젝트에 쓸 데이터를 찾고 연구 질문을 정리하고 싶어요.':'예: 보유한 자료로 고객이 많은 시간대를 알고 싶어요.'}">${escape(draft.goal)}</textarea></label>`,
       ()=>field('데이터 활용 경험',choice('experience',['처음이에요','엑셀·스프레드시트를 사용해요','데이터 분석 도구를 사용해요'],draft.experience))+
         field('보유하거나 연결할 자료',choice('materials',['CSV·스프레드시트','공공데이터·오픈 API','직접 수집한 데이터','아직 없어요'],draft.materials,true))+
@@ -125,11 +127,11 @@ export function welcomeViews({escape, icon, action}) {
     ];
     return `<div class="welcome-header">${brand}<div><a class="btn" href="${editing?'#profile':'#home'}">${editing?'마이페이지로 돌아가기':'홈으로 돌아가기'}</a></div></div>
       <section class="card setup-card">
-        <div class="welcome-step"><span>사용자 초기 설정</span><span>STEP ${String(index+1).padStart(2,'0')} / 06</span></div>
-        <progress aria-label="초기 설정 진행률" value="${index+1}" max="6"></progress>
+        <div class="welcome-step"><span>사용자 초기 설정</span><span>STEP ${String(index+1).padStart(2,'0')} / 07</span></div>
+        <progress aria-label="초기 설정 진행률" value="${index+1}" max="7"></progress>
         <h1 tabindex="-1" id="setup-title">${title}</h1><p>${description}</p>
         <form id="welcome-setup" class="welcome-form">${controls[index]()}<p id="setup-error" class="form-error" role="alert"></p>
-          <div class="welcome-step-actions">${index?action('이전','welcome-back'):''}<button class="btn primary">${index===5?(editing?'변경사항 저장':'내 작업공간 열기'):'계속하기'}</button></div>
+          <div class="welcome-step-actions">${index?action('이전','welcome-back'):''}<button class="btn primary">${index===6?(editing?'변경사항 저장':'내 작업공간 열기'):'계속하기'}</button></div>
         </form>
       </section>`;
   }

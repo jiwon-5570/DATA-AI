@@ -4,7 +4,12 @@ import {topics, sampleSources, dataset, metric, formatNumber as fmt, parseRows, 
 import {mountMap} from './map.js';
 import {questions, describeSource, inspectJoins, suggestLocally, priorityDistricts} from './discovery.js';
 import {icon, escapeHtml as escape, query as $} from './core/ui.js';
-import {createWorkspaceStorage} from './core/storage.js';
+import {openAccountCache} from './storage/account-cache.js';
+import {createGoogleDriveProvider} from './storage/google-drive-provider.js';
+import {createSyncManager} from './storage/sync-manager.js';
+import {collectWorkspaceRecords,prepareRestore,restoreWorkspaceRecords} from './storage/workspace-records.js';
+import {storageSummary,cloudFilesView,pickDriveFile} from './storage/storage-view.js';
+import {normalizedFileName,tabularDriveTypes,hashBytes} from './storage/storage-provider.js';
 import {policyModules, defaultVariables, calculatePolicy, readiness, parsePolicyRequest} from './simulation.js';
 import {createPolicyDocx,createWorkspaceDocx} from './core/docx.js';
 import {projectMenu,projectModules,resolveSection} from './workspace/module-registry.js';
@@ -30,7 +35,14 @@ const nav = {
 
 const welcomePages = ['home','account','setup','projects'];
 
-const storage=createWorkspaceStorage({onError:message=>toast(message)});
+const auth={mode:'login',busy:false,error:'',user:null};
+let cloudSync,toastTimer;
+try {
+  const response=await fetch('/api/auth/session',{signal:AbortSignal.timeout(3000)});
+  if(response.ok) auth.user=(await response.json()).user||null;
+} catch { /* Do not expose an account cache without a verified session. */ }
+const storage=await openAccountCache(auth.user,{onError:message=>toast(message),onChange:key=>cloudSync?.notify(key)});
+const cloudProvider=auth.user?createGoogleDriveProvider(undefined,{accountId:auth.user.id}):null;
 const {read,write}=storage;
 let workspace=syncSampleProjects(migrateLegacyWorkspace({workspace:storage.readWorkspace(),profile:read('profile',null),savedPlans:read('discovery-plans',[])}));
 storage.writeWorkspace(workspace);
@@ -64,7 +76,6 @@ const projectHref=section=>'#'+projectRoute(activeProfile().id,activeProject().i
 const readBudget=()=>storage.readProject(activeProject().id,'budget-model',activeProject().templateId==='sample-budget-simulation'&&activeProfile().type==='sample'?sampleBudget():blankBudget());
 const analysisRecord=()=>storage.readProject(activeProject().id,'analysis-results',{})[projectSection];
 let analysisDraft=null;
-const auth={mode:'login',busy:false,error:'',user:null};
 const canOpen=profile=>profile&&(!profile.ownerScope?.startsWith('account:')||profile.ownerScope==='account:'+auth.user?.id);
 function persistWorkspace(next=state.workspace) {
   state.workspace=next;
@@ -78,6 +89,8 @@ function loadProjectState() {
   const key=projectStorageKey();
   state.scenarios=storage.readProject(key,'scenarios',[]);
   state.studio=storage.readProject(key,'simulation-studio',null)??{active:false,request:'',type:'welfare',variables:defaultVariables('welfare'),result:null,scenarios:[],scenarioName:'기본 시나리오',leftOpen:true,rightOpen:true,compareOpen:true};
+  const map=storage.readProject(key,'map-settings',null);
+  if(map) {state.district=map.district;state.topic=map.topic;}
 }
 async function saveSources(update) {
   const scope=state.activeProfileId;
@@ -113,7 +126,6 @@ const empty = message => `<div class="empty">${message}</div>`;
 const pill = o => `<span class="chip" title="${escape(o.description)}">${escape(o.label)}</span>`;
 const num = (value,unit) => value==null?'—':fmt(value)+'<small>'+escape(unit)+'</small>';
 
-let toastTimer;
 function toast(message) {
   const node = $('#toast');
   node.textContent = message;
@@ -469,6 +481,7 @@ function dataHub() {
     return options.length?[{project:item,source,options}]:[];
   })).slice(0,24);
   return `${heading(project?'데이터 및 근거자료':'데이터 보관함','프로젝트에 사용할 자료를 등록하고 열 매핑을 확인하세요.',action('데이터 등록','register',{icon:'plus',primary:true}))}
+  ${activeProfile()?.type==='sample'?'':workCard('파일 저장소','<div data-cloud-summary></div><div data-cloud-files></div>')}
   ${requirements.length?workCard('활성 기능에 필요한 자료',`<p>${requirements.map(escape).join(' · ')}</p>`):''}
   ${suggestions.length?workCard('등록 자료로 실행할 수 있는 분석',workTable(['원본','프로젝트','활용 후보'],suggestions.map(({project:item,source,options})=>[escape(source.name),escape(item.title),options.map(id=>`<button class="btn" data-recommend-project="${escape(item.id)}" data-recommend-source="${escape(source.id)}" data-recommend-section="${id}">${projectModules[id].label}</button>`).join(' ') ]))):''}
   ${unlinked.length?workCard('보관함에서 연결',`<form id="project-link-source" class="form"><label>자료<select name="id">${unlinked.map(source=>`<option value="${escape(source.id)}">${escape(source.name)}</option>`).join('')}</select></label><button class="btn">연결</button></form>`):''}
@@ -487,6 +500,11 @@ function sourceDetail(source) {
   const mapped=Object.entries(mapping).filter(([,key])=>key);
   const diagnostics=getSourceData(source);
   const generic=profileRows(source.rows);
+  const reference=source.cloudRef,head=reference&&cloudSync?.head(reference.key);
+  const changed=reference&&head&&head.sha256!==reference.sha256;
+  const consumers=state.workspace.projects.filter(project=>project.profileId===activeProfile()?.id&&project.sourceIds.includes(source.id));
+  const delivery=source.sample?'시연 자료':cloudSync?.head('profiles/'+activeProfile()?.id+'/sources/'+source.id)?'Google Drive와 기기':'기기 캐시';
+  const info=`<dl class="details"><dt>저장 위치</dt><dd>${delivery}</dd><dt>파일 크기 및 버전</dt><dd>${source.size!=null?fmt(source.size)+'바이트':'확인 불가'} · v${fmt(source.version||1)}</dd><dt>최종 변경</dt><dd>${escape(source.updatedAt||'기록 없음')}</dd><dt>연결 프로젝트</dt><dd>${escape(consumers.map(project=>project.title).join(', ')||'없음')}</dd>${source.api?`<dt>API 호스트 · 방식</dt><dd>${escape(source.api.origin)} · GET</dd><dt>최근 성공</dt><dd>${escape(source.api.lastSuccess)}</dd>`:''}</dl>`;
   const aggregationOptions=(value)=>[['strict','최신 기준일의 같은 값만 사용'],['sum','최신 기준일 합계'],['average','최신 기준일 평균']].map(([id,label])=>`<option value="${id}" ${id===value?'selected':''}>${label}</option>`).join('');
   const manual=source.sample?'':section('열 매핑과 사용자 지표',`<form id="source-mapping" class="form">
     <div class="form-grid">${Object.entries(fieldLabels).map(([field,label])=>`<label>${label}<select name="field-${field}"><option value="">사용 안 함</option>${cols.filter(column=>column.key!=='__geometry').map(({key})=>`<option value="${escape(key)}" ${mapping[field]===key?'selected':''}>${escape(key)}</option>`).join('')}</select></label>`).join('')}</div>
@@ -494,7 +512,8 @@ function sourceDetail(source) {
     <div class="form-grid"><label>추가로 분석할 숫자 열<select name="indicator"><option value="">사용 안 함</option>${numericColumns(source).map(key=>`<option value="${escape(key)}" ${source.indicator?.key===key?'selected':''}>${escape(key)}</option>`).join('')}</select></label><label>사용자 지표 이름<input name="indicator-label" maxlength="60" value="${escape(source.indicator?.label)}"></label><label>단위<input name="indicator-unit" maxlength="20" placeholder="예: 건, 분, %" value="${escape(source.indicator?.unit)}"></label><label>사용자 지표 집계<select name="indicator-aggregation">${aggregationOptions(source.indicator?.aggregation)}</select></label></div>
     <p class="note">지역명·지역코드 또는 좌표로 행을 구분합니다. 지역별 수치가 여러 개라면 기준일 열이나 집계 방식을 지정하세요.</p>
     <div class="form-actions"><button class="btn primary">매핑 저장</button></div></form>`);
-  return `${heading(escape(source.name),'데이터 관리센터 / 데이터 분석 결과',action('목록','go-data')+action('원본 데이터 다운로드','download-source',{icon:'download'})+(source.sample?'':action('삭제','delete-source')))}
+  return `${heading(escape(source.name),'데이터 관리센터 / 데이터 분석 결과',action('목록','go-data')+action('원본 데이터 다운로드','download-source',{icon:'download'})+(source.type==='API'?action('API 데이터 갱신','refresh-api-source'):'')+(source.sample?'':action('삭제','delete-source')))}
+    ${workCard('저장 위치 및 원본 정보',info+(changed?'<p class="form-error">Drive에서 새 원본 버전을 확인했습니다. 현재 분석은 이전에 등록한 스냅샷을 사용합니다.</p>':'')+(activeProject()&&!source.sample?action('이 프로젝트에서 연결 해제','unlink-project-source'):''))}
     <div class="split detail-split">
     ${section('데이터 식별 결과',`<dl class="details"><dt>데이터 분류</dt><dd>${escape(source.category)}</dd><dt>대상 범위</dt><dd>${source.sample?'대구광역시 남구':'등록 자료의 지역과 지점'}</dd><dt>제공 기관</dt><dd>${escape(source.provider)}</dd><dt>형식</dt><dd>${escape(source.type)}</dd><dt>데이터 행 수</dt><dd>${source.rows.length}개</dd><dt>매핑 열</dt><dd>${mapped.length} / ${cols.length}개</dd><dt>식별된 지역·지점</dt><dd>${diagnostics.rows.length}개</dd><dt>지역을 식별하지 못한 행</dt><dd>${diagnostics.unnamed}개</dd><dt>유효하지 않은 수치</dt><dd>${diagnostics.invalid}개</dd><dt>집계에서 제외된 중복 지표</dt><dd>${diagnostics.conflicts}개</dd></dl>`,source.sample?badge('시연용 샘플'):badge('등록 데이터','blue'))}
     ${section('데이터 항목 매핑',`<div class="table-wrap"><table><thead><tr><th>원본 항목</th><th>표준 항목</th><th>상태</th></tr></thead><tbody>${cols.map(column=>`<tr><td>${escape(column.key)}</td><td>${escape(mapped.filter(([,key])=>key===column.key).map(([field])=>fieldLabels[field]).join(', ')||'—')}</td><td>${mapped.some(([,key])=>key===column.key)?badge('매핑 완료'):badge('확인 필요','orange')}</td></tr>`).join('')}</tbody></table></div>`)}
@@ -520,7 +539,7 @@ function simulationStudio() {
     <form id="simulation-start" class="form"><textarea name="request" rows="5" maxlength="1500" required placeholder="예: 대구광역시 남구의 고령층 복지서비스 사각지역을 분석하고 3억 원의 예산으로 복지시설을 효율적으로 확충하고 싶습니다.">${escape(studio.request)}</textarea>
     <div class="simulation-start-options"><button type="submit" name="startMode" value="new" class="btn primary">${icon('plus',17)} 새로운 정책 설계</button><button type="submit" name="startMode" value="current" class="btn">현재 시행 중인 정책 개선</button><button type="submit" name="startMode" value="compare" class="btn">여러 정책 대안 비교</button></div></form></section>`;
   const module=policyModules[studio.type],result=studio.result,ready=readiness(studio.type,scopedSources());
-  const variables=module.fields.map(([key,label,unit,min,max])=>`<label><span>${label}<small>${unit}</small></span><input type="number" name="${key}" min="${min}" max="${max}" step="1" value="${studio.variables[key]}" required><input type="range" data-sync="${key}" min="${min}" max="${max}" step="${Math.max(1,Math.round((max-min)/100))}" value="${studio.variables[key]}"></label>`).join('');
+  const variables=module.fields.map(([key,label,unit,min,max])=>`<label><span>${label}<small>${unit}</small></span><input type="number" name="${key}" min="${min}" max="${max}" step="1" value="${escape(studio.variables[key])}" required><input type="range" data-sync="${key}" min="${min}" max="${max}" step="${Math.max(1,Math.round((max-min)/100))}" value="${escape(studio.variables[key])}"></label>`).join('');
   const kpis=result?[
     ['총 가용 예산',fmt(studio.variables.budget)+'원','입력값'],['총 예상 사업비',fmt(result.total)+'원','설치비 + 운영비'],[module.unitLabel,fmt(studio.variables.units), '사용자 조건'],
     [module.beneficiaryLabel,fmt(result.beneficiaries)+'명','수량 × 단위 수용량'],['예상 접근률',result.after.toFixed(1)+'%','시나리오 추정'],['접근률 변화','+'+result.change.toFixed(1)+'%p','시행 전 대비'],
@@ -718,7 +737,7 @@ function saveDiscovered(plan) {
     JSON.stringify([...(item.sourceIds??[])].sort())===JSON.stringify([...plan.sourceIds].sort()));
   if (match) {state.savedPlans=all;return match;}
   const data=researchSources(plan).map(source=>source.name);
-  const saved={...plan,data,id:crypto.randomUUID(),date:new Date().toISOString()};
+  const saved={...plan,data,id:crypto.randomUUID(),date:new Date().toISOString(),profileId:activeProfile()?.id,projectId:activeProject()?.id||null};
   const next=[saved,...all];
   if (!write('discovery-plans',next)) return null;
   state.savedPlans=next;
@@ -984,9 +1003,10 @@ function render() {
     dashboard:()=>activeProject()&&activeProfile()?.type!=='sample'?projectOverview():welcome.dashboardIntro(state.profile)+dashboard(plan,metrics),data:dataHub,geography,simulation,budget:budgetOptimization,
     blindspots:blindspotPage,discover:discoveryPage,research:()=>activeProject()?projectWorkflow():researchPage(),ai:()=>activeProject()?heading('AI 대화','이 프로젝트의 대화는 오른쪽 아래 AI Chat에서 확인할 수 있습니다.',action('AI Chat 열기','assistant-open')):aiWorkspace(),comparison:comparisonPage,reports:()=>isBudget()?specialistView():activeProject()?projectReports():reports(),performance:performancePage,
     'project-specialist':specialistView,'module-disabled':()=>heading('사용할 수 없는 프로젝트 기능','프로젝트 설정에서 사용할 기능을 선택하세요.',action('프로젝트 설정','project-settings')),
-    profile:()=>welcome.profileView(canOpen(state.profile)?state.profile:null,{enabled:state.assistant.preferences.enabled,creditLabel:creditLabel(state.assistant.wallet)},auth)};
+    profile:()=>welcome.profileView(canOpen(state.profile)?state.profile:null,{enabled:state.assistant.preferences.enabled,creditLabel:creditLabel(state.assistant.wallet)},auth)+workCard('저장소 및 동기화','<div data-cloud-summary="full"></div>')};
   if (!Object.hasOwn(topicOptions(),state.topic)) state.topic='aging';
   $('#main').innerHTML=pages[state.page]();
+  renderStorage();
   if ($('#map')) mountMap($('#map'),rows(),state.topic,current()?.name,chooseDistrict,state.config.naverId,topicInfo(),state.input);
   if ($('#task-map')) {
     const {mapped,topic,mode,selected}=metrics;
@@ -1011,6 +1031,7 @@ function chooseDashboardDistrict(name) {
 
 function chooseDistrict(name) {
   state.district=name;
+  if(activeProject()) storage.writeProject(activeProject().id,'map-settings',{district:name,topic:state.topic});
   render();
   [...document.querySelectorAll('#map [data-district]')].find(element=>element.dataset.district===name)?.focus({preventScroll:true});
 }
@@ -1024,9 +1045,206 @@ function downloadBlob(name,blob) {
   const url=URL.createObjectURL(blob),anchor=document.createElement('a');
   anchor.href=url;anchor.download=name;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
+function downloadReport(name,blob) {
+  downloadBlob(name,blob);
+  if(cloudSync?.settings().mode==='drive'&&activeProject()&&ownedProfile()) {
+    void storeCloudFile(name,blob,'reports').then(()=>toast('보고서를 Google Drive에도 저장했습니다.')).catch(error=>toast('Drive 저장 실패 · '+error.message));
+  }
+}
+
+const ownedProfile=()=>Boolean(auth.user&&activeProfile()?.type==='personal'&&activeProfile()?.ownerScope==='account:'+auth.user.id);
+function cloudFolder() {
+  if(!ownedProfile()) return null;
+  const profile=activeProfile(),project=activeProject();
+  return {scope:'profiles/'+profile.id+(project?'/projects/'+project.id:'')+'/',labels:{profile:profile.name,project:project?.title}};
+}
+function renderStorage() {
+  const summary=$('[data-cloud-summary]'), files=$('[data-cloud-files]');
+  if(!summary&&!files) return;
+  const view=cloudSync?.view(),settings=cloudSync?.settings(),profileIds=new Set(state.workspace.profiles.filter(p=>p.type==='personal'&&p.ownerScope==='account:'+auth.user?.id).map(p=>p.id));
+  if(summary) summary.innerHTML=storageSummary(view&&{...view,automatic:settings.automatic},settings?.mode,auth.user,summary.dataset?.cloudSummary==='full',
+    state.workspace.profiles.filter(p=>profileIds.has(p.id)),state.workspace.projects.filter(p=>profileIds.has(p.profileId)));
+  if(files&&!files.querySelector('input[type=file]')?.files?.length) files.innerHTML=cloudFilesView(view,cloudFolder()?.scope);
+}
+function refreshFromCache(next) {
+  state.workspace=syncSampleProjects(next);
+  state.activeProfileId=next.activeProfileId;
+  state.activeProjectId=next.activeProjectId;
+  state.profile=activeProfile();
+  state.assistant.conversations=storage.read('assistant-conversations',{});
+  state.savedPlans=storage.read('discovery-plans',[]);
+  state.sources=[];
+  loadProjectState();
+  void loadProfileSources(state.activeProfileId);
+}
+async function storeCloudFile(name,blob,group='files',onProgress) {
+  const folder=cloudFolder(),connection=cloudSync?.view().connection;
+  if(!folder||!connection?.connected) throw new Error('개인 작업공간에서 Google Drive에 연결해 주세요.');
+  const safeName=normalizedFileName(name);
+  const labels=Object.fromEntries(Object.entries(folder.labels).filter(([,value])=>value).map(([id,value])=>[id,value.replace(/[\\/\u0000-\u001f\u007f]/g,' ').trim().slice(0,160)||id]));
+  const sha256=await hashBytes(await blob.arrayBuffer());
+  const existing=cloudSync.view().heads.find(h=>h.key.startsWith(folder.scope+group+'/')&&h.name===safeName&&h.sha256===sha256&&!h.deleted);
+  if(existing) return (await cloudProvider.getFileMetadata(existing.key)).file;
+  const slot=await hashBytes(new TextEncoder().encode(JSON.stringify([connection.space,folder.scope,group,safeName,sha256])));
+  const pending=read('cloud-file-pending',{});
+  const work=pending[slot]||{key:folder.scope+group+'/'+crypto.randomUUID(),operation:crypto.randomUUID()};
+  if(!write('cloud-file-pending',{...pending,[slot]:work})) throw new Error('업로드 재개 정보를 저장하지 못했습니다.');
+  const head=await cloudProvider.uploadFile(work.key,safeName,blob,{labels,onProgress,sha256,operation:work.operation});
+  const latest=read('cloud-file-pending',{});
+  delete latest[slot];write('cloud-file-pending',latest);
+  await cloudSync.refresh();return head;
+}
+async function storageAction(button) {
+  const act=button.dataset.storageAction,key=button.dataset.cloudKey,cloudFile=key&&cloudSync?.head(key);
+  if(!cloudSync&&act!=='export') return;
+  button.disabled=true;
+  try {
+    if(act==='connect') {
+      const {url}=await cloudSync.connect();
+      const target=new URL(url);
+      if(target.origin!=='https://accounts.google.com') throw new Error('Google OAuth 주소를 확인할 수 없습니다.');
+      location.assign(target.href);
+    } else if(act==='disconnect') {
+      if(confirm('Google 권한을 철회할까요? 이미 저장된 Drive 파일과 기기 사본은 그대로 유지됩니다.')) await cloudSync.disconnect();
+    } else if(act==='local') {
+      cloudSync.configure({mode:'local',bootstrap:false});await cloudSync.refresh();
+    } else if(act==='check') {
+      const status=await cloudSync.refresh();
+      if(status?.connected&&cloudSync.settings().mode==='drive') await cloudSync.sync({check:true});
+    } else if(act==='sync') {
+      if(cloudSync.settings().mode!=='drive') throw new Error('저장소 설정에서 동기화할 범위를 먼저 선택하세요.');
+      await cloudSync.sync({check:true});
+    } else if(act==='remote') {
+      if(confirm('현재 작업공간을 복원 전 사본으로 보관하고 Drive 상태를 이 기기에서 열까요?')) await cloudSync.restoreRemote();
+    } else if(act==='backup') {
+      if(confirm('복원 전 로컬 작업공간을 다시 열까요?')) await cloudSync.restoreBackup();
+    } else if(act==='export') {
+      const records=await collectWorkspaceRecords(storage,auth.user?.id);
+      downloadBlob('AI-data-workspace.json',new Blob([JSON.stringify({schema:1,records:[...records].map(([k,v])=>[k,v.data])})],{type:'application/json'}));
+    } else if(act==='picker') {
+      const before=cloudFolder()?.scope;
+      const id=await pickDriveFile(await cloudProvider.picker());
+      if(!id||cloudFolder()?.scope!==before) return;
+      const file=await cloudProvider.importFile(id);
+      if(cloudFolder()?.scope!==before) return;
+      if(file.size<=2000000&&tabularDriveTypes.includes(file.name.split('.').at(-1).toLowerCase())) {
+        useDriveFile(file);
+      } else if(confirm('이 파일을 현재 작업공간의 Drive 폴더로 복사할까요?')) {
+        await storeCloudFile(file.name,file);toast('Drive 원본 파일을 저장했습니다.');
+      }
+    } else if(cloudFile&&cloudFolder()&&cloudFile.key.startsWith(cloudFolder().scope)) {
+      if(act==='version-download') downloadBlob(cloudFile.name,await cloudProvider.downloadFile(key,button.dataset.version));
+      else await cloudFileAction(act,cloudFile);
+    }
+  } catch(error) {toast(error.message);}
+  finally {button.disabled=false;renderStorage();}
+}
+
+async function cloudFileAction(act,file) {
+  if(act==='download') {downloadBlob(file.name,await cloudProvider.downloadFile(file.key));return;}
+  if(act==='register-file') {
+    const before=cloudFolder()?.scope;
+    if(file.size>2000000||!tabularDriveTypes.includes(file.name.split('.').at(-1).toLowerCase())) throw new Error('2 MB 이하의 지원 표 형식을 선택하세요.');
+    const blob=await cloudProvider.downloadFile(file.key);
+    if(cloudFolder()?.scope!==before) return;
+    useDriveFile(new File([blob],file.name),{key:file.key,sha256:file.sha256,revision:file.revision});
+    return;
+  }
+  if(act==='open') {
+    const {file:metadata}=await cloudProvider.getFileMetadata(file.key);
+    const target=new URL(metadata.webViewLink);
+    if(target.origin==='https://drive.google.com') window.open(target.href,'_blank','noopener,noreferrer');
+    return;
+  }
+  if(act==='rename') {
+    const name=prompt('기존 확장자를 유지한 새 이름을 입력하세요.',file.name);
+    if(name&&name!==file.name) await cloudProvider.renameFile(file.key,file.revision,normalizedFileName(name));
+  } else if(act==='replace') {
+    const dialog=$('#dialog');
+    dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">새 파일 버전 저장</h2>${action('닫기','close')}</div><form id="cloud-replace" class="form" data-cloud-key="${escape(file.key)}"><label>동일한 형식의 파일 선택<input type="file" name="file" accept=".${escape(file.name.split('.').at(-1))}" required></label><p class="note">현재 파일은 버전 이력에 남습니다.</p><button class="btn primary">새 버전 업로드</button></form>`;
+    dialog.showModal();return;
+  } else if(act==='trash') {
+    if(confirm(`“${file.name}”의 현재 Drive 파일을 휴지통으로 옮길까요?`)) await cloudProvider.deleteFile(file.key,file.revision);
+  } else if(act==='versions') {
+    const {versions}=await cloudProvider.versions(file.key),dialog=$('#dialog');
+    dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">파일 버전</h2>${action('닫기','close')}</div><ul>${versions.map(v=>`<li><button type="button" class="btn" data-storage-action="version-download" data-cloud-key="${escape(file.key)}" data-version="${escape(v.operation)}">${escape(new Date(v.committed).toLocaleString('ko-KR'))} · 다운로드</button></li>`).join('')}</ul>`;
+    dialog.showModal();return;
+  } else if(act==='preview') {
+    const ext=file.name.split('.').at(-1).toLowerCase();
+    if(file.size>2000000||!['csv','tsv','json','geojson','xml','txt'].includes(ext)) throw new Error('이 파일은 Drive 원본 열기 또는 다운로드로 확인할 수 있습니다.');
+    const raw=decodeTable(await (await cloudProvider.downloadFile(file.key)).arrayBuffer());
+    const dialog=$('#dialog');
+    const body=['csv','tsv'].includes(ext)?(()=>{
+      const rows=parseRows(raw,ext.toUpperCase()).slice(0,30),keys=Object.keys(rows[0]);
+      return workTable(keys,rows.map(row=>keys.map(key=>escape(row[key]))));
+    })():`<pre class="storage-preview">${escape(raw.slice(0,30000))}</pre>`;
+    dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${escape(file.name)}</h2>${action('닫기','close')}</div>${body}`;
+    dialog.showModal();return;
+  }
+  await cloudSync.refresh();
+}
+
+function useDriveFile(file,reference=null) {
+  openRegistration('file');
+  const transfer=new DataTransfer();
+  transfer.items.add(file);
+  $('#register-form').elements.file.files=transfer.files;
+  $('#register-form').elements.title.value=file.name.slice(0,100);
+  if(reference) driveSourceRef={nonce:registerNonce,file:reference};
+}
+
+async function submitStorage(form) {
+  const data=new FormData(form),button=form.querySelector('button');
+  if(button.disabled) return;
+  const original=button.textContent;
+  button.disabled=true;
+  try {
+    if(form.id==='cloud-upload'||form.id==='cloud-replace') {
+      const file=data.get('file');
+      if(!file?.size||file.size>100*1024*1024) throw new Error('최대 100 MiB 파일을 선택하세요.');
+      const onProgress=(sent,total)=>{button.textContent='Drive 저장 중 '+Math.floor(100*sent/total)+'%';};
+      if(form.id==='cloud-replace') {
+        const entry=cloudSync.head(form.dataset.cloudKey),folder=cloudFolder();
+        if(!entry||!folder||!entry.key.startsWith(folder.scope)||entry.name.split('.').at(-1).toLowerCase()!==normalizedFileName(file.name).split('.').at(-1).toLowerCase())
+          throw new Error('현재 파일과 같은 확장자를 선택하세요.');
+        await cloudProvider.updateFile(entry.key,entry.name,file,{base:entry.revision,labels:folder.labels,onProgress});
+        $('#dialog').close();await cloudSync.refresh();
+      } else await storeCloudFile(file.name,file,'files',onProgress);
+      form.reset();toast('Google Drive에 저장했습니다.');renderStorage();
+    } else if(form.id==='cloud-migration') {
+      const [kind,id]=String(data.get('scope')).split(':');
+      const profileId=kind==='profile'?id:state.workspace.projects.find(p=>p.id===id)?.profileId;
+      const selection=kind==='all'?{kind}:{kind,profileId,projectId:kind==='project'?id:undefined};
+      if(!['all','profile','project'].includes(kind)||(kind!=='all'&&!profileId)) throw new Error('이전 범위를 확인해 주세요.');
+      const records=await collectWorkspaceRecords(storage,auth.user.id,selection);
+      const current=cloudSync.settings().selection||{kind:'all'},remote=cloudSync.view().heads.some(h=>h.key==='workspace'&&!h.deleted);
+      if(remote&&(current.kind!==selection.kind||current.profileId!==selection.profileId||current.projectId!==selection.projectId))
+        throw new Error('이미 저장된 작업공간의 동기화 범위는 현재 설정을 유지합니다.');
+      const total=[...records.values()].reduce((bytes,record)=>bytes+new Blob([JSON.stringify(record.data)]).size,0);
+      const count=records.get('workspace').data;
+      if(!confirm(`프로필 ${count.profileIds.length}개, 프로젝트 ${count.projects.length}개 · 파일 ${records.size}개 · ${(total/1048576).toFixed(2)} MiB를 Drive에 복사할까요? 기기 원본은 보관합니다.`)) return;
+      cloudSync.configure({mode:'drive',selection,bootstrap:!remote});
+      await cloudSync.sync({initial:true});
+    } else {
+      const file=data.get('backup');
+      if(!file?.size||file.size>24*1024*1024) throw new Error('24 MiB 이하 작업공간 JSON을 선택하세요.');
+      const payload=JSON.parse(await file.text());
+      if(payload.schema!==1||!Array.isArray(payload.records)) throw new Error('내보낸 작업공간 형식을 확인하세요.');
+      const restore=prepareRestore(new Map(payload.records),auth.user.id),existing=storage.readWorkspace();
+      if(restore.profiles.some(p=>existing?.profiles.some(item=>item.id===p.id))||restore.projects.some(p=>existing?.projects.some(item=>item.id===p.id)))
+        throw new Error('동일한 프로필 또는 프로젝트가 이미 있어 기존 자료를 보존했습니다.');
+      if(!confirm('선택한 작업공간을 현재 계정의 기기 저장소로 가져올까요?')) return;
+      cloudSync.configure({mode:'local',bootstrap:false});
+      await cloudSync.flush();
+      refreshFromCache(await restoreWorkspaceRecords(storage,restore,{mergeSources:true}));
+      toast('기기에 작업공간을 가져왔습니다.');
+    }
+  } catch(error) {toast(error.message);}
+  finally {button.disabled=false;button.textContent=original;}
+}
 const csv = collection => collection.map(row=>row.map(csvQuote).join(',')).join('\r\n');
 
-let pendingApi, registerNonce=0;
+let pendingApi, registerNonce=0, driveSourceRef=null;
 function openRegistration(method='') {
   pendingApi=null;
   registerNonce++;
@@ -1082,6 +1300,7 @@ async function fetchRows(form) {
 async function register(formElement, test=false) {
   const method=formElement.dataset.method, form=new FormData(formElement), status=$('#register-status');
   const nonce=registerNonce,profileId=state.activeProfileId,projectId=activeProject()?.id;
+  const previous=formElement.dataset.refreshId?state.sources.find(source=>source.id===formElement.dataset.refreshId&&source.type==='API'):null;
   for (const button of formElement.querySelectorAll('button')) button.disabled=true;
   status.textContent=test?'연결 확인 중…':'데이터 확인 중…';
   status.classList.remove('good');
@@ -1114,17 +1333,20 @@ async function register(formElement, test=false) {
     const name=String(form.get('title')).trim();
     if (!name) throw new Error('데이터 이름을 입력해 주세요.');
     const now=new Date().toISOString();
-    const source={id:crypto.randomUUID(),profileId:state.activeProfileId,visibility:'profile',origin:method,sample:false,
-      provenance:{provider:String(form.get('provider')).trim()||'사용자 등록',registeredAt:now},version:1,createdAt:now,updatedAt:now,
+    const source={...previous,id:previous?.id||crypto.randomUUID(),profileId:state.activeProfileId,visibility:'profile',origin:method,sample:false,
+      provenance:{provider:String(form.get('provider')).trim()||'사용자 등록',registeredAt:previous?.createdAt||now},version:(previous?.version||0)+1,createdAt:previous?.createdAt||now,updatedAt:now,
       name,type,category:String(form.get('category')),provider:String(form.get('provider')).trim()||'사용자 등록',rows:loaded.rows,raw:loaded.raw,
-      originalFormat:method==='api'?String(form.get('format')):type, originalName:method==='file'?form.get('file').name:''};
+      originalFormat:method==='api'?String(form.get('format')):type, originalName:method==='file'?form.get('file').name:'',
+      ...(driveSourceRef?.nonce===nonce?{cloudRef:driveSourceRef.file}:{}),size:method==='file'?form.get('file').size:new Blob([loaded.raw]).size};
+    if(method==='api') source.api={origin:new URL(form.get('endpoint')).origin,method:'GET',format:String(form.get('format')),path:String(form.get('path')||''),
+      authMode:String(form.get('auth')),lastSuccess:now};
     const detected=sourceMapping(source);
     const extra=numericColumns(source).filter(key=>!Object.values(detected).includes(key));
     const hasStandard=['heat','care','population','senior','facilities'].some(field=>detected[field]);
-    if (!hasStandard && extra.length===1 && (detected.name || (detected.lat&&detected.lng) || loaded.rows.some(row=>row.__geometry))) {
+    if (!previous&&!hasStandard && extra.length===1 && (detected.name || (detected.lat&&detected.lng) || loaded.rows.some(row=>row.__geometry))) {
       source.indicator={key:extra[0],label:extra[0].slice(0,60),unit:'',aggregation:'strict'};
     }
-    await saveSources(current=>[source,...current]);
+    await saveSources(current=>[source,...current.filter(item=>item.id!==source.id)]);
     const project=state.workspace.projects.find(item=>item.id===projectId&&item.profileId===profileId);
     if (project) {
       const next=updateProject(state.workspace,project.id,{sourceIds:[...new Set([...project.sourceIds,source.id])]});
@@ -1229,7 +1451,7 @@ function saveBudgetAction(actionName,data,id) {
       if (!storage.writeProject(project.id,'budget-model',model)) return;
       render();
     }
-    if (snapshot) downloadBlob('예산 편성 검토.docx',createWorkspaceDocx(project.title,snapshot.sections));
+    if (snapshot) (actionName==='docx'?downloadReport:downloadBlob)('예산 편성 검토.docx',createWorkspaceDocx(project.title,snapshot.sections));
     return;
   }
   if (actionName==='csv') {
@@ -1251,6 +1473,7 @@ document.addEventListener('click',event=>{
   }
   const {action:act,topic,selectDistrict,filter,source,report,method,welcomeExample,section:sidebarSection}=item.dataset;
   const {studioLoad,studioClone,studioDelete,kpi}=item.dataset;
+  if(item.dataset.storageAction) {void storageAction(item);return;}
   if (item.dataset.assistantProposal!==undefined) {
     const project=activeProject(),messages=assistantMessages(),index=Number(item.dataset.assistantProposal),message=messages[index];
     const title=message?.proposal?.title;
@@ -1294,7 +1517,7 @@ document.addEventListener('click',event=>{
   if (act==='project-docx') {
     const items=storage.readProject(activeProject().id,'analysis-results',{});
     const sections=[{heading:'프로젝트 목표',lines:[activeProject().objective]},...Object.entries(items).filter(([,entry])=>entry.result).map(([id,{result}])=>({heading:projectModules[id]?.label||id,lines:[result.note,...result.provenance.map(ref=>ref.name+' v'+ref.version+(ref.sample?' · 시연 자료':''))],rows:[result.headers,...result.rows.slice(0,300)]}))];
-    downloadBlob('프로젝트 결과 보고서.docx',createWorkspaceDocx(activeProject().title,sections));return;
+    downloadReport('프로젝트 결과 보고서.docx',createWorkspaceDocx(activeProject().title,sections));return;
   }
   if (item.dataset.workflowEdit) {workflowEditor(item.dataset.workflowEdit);return;}
   if (item.dataset.workflowDelete) {
@@ -1427,7 +1650,7 @@ document.addEventListener('click',event=>{
   if (act==='discover-register') {openRegistration();return;}
   if (act==='clear-discovery-context') {state.planContext=null;state.result=null;render();return;}
   if (item.matches('a[href="#data"]') && state.page==='data') {state.detail=null;render();return;}
-  if (topic) {state.topic=topic;state.result=null;state.unitCost='';state.impact='';render();return;}
+  if (topic) {state.topic=topic;state.result=null;state.unitCost='';state.impact='';if(activeProject()) storage.writeProject(activeProject().id,'map-settings',{district:state.district,topic});render();return;}
   if (selectDistrict) {chooseDistrict(selectDistrict);return;}
   if (filter) {state.filter=filter;render();return;}
   if (source) {
@@ -1463,7 +1686,7 @@ document.addEventListener('click',event=>{
   if (act==='studio-docx') {
     if (!state.studio.result) {toast('먼저 시뮬레이션을 실행해 주세요.');return;}
     const blob=createPolicyDocx({title:policyModules[state.studio.type].title,region:cityTwinProject.region,module:policyModules[state.studio.type],variables:state.studio.variables,result:state.studio.result,sources:scopedSources(),scenarioName:state.studio.scenarioName});
-    downloadBlob('CITY-TWIN-AI-정책시뮬레이션.docx',blob);return;
+    downloadReport('정책 시뮬레이션.docx',blob);return;
   }
   if (act==='print-report') {window.print();return;}
   if (act==='register') {openRegistration();return;}
@@ -1484,6 +1707,26 @@ document.addEventListener('click',event=>{
   }
   const selected=sources().find(source=>source.id===state.detail);
   if (!selected) return;
+  if(act==='refresh-api-source'&&selected.type==='API') {
+    openRegistration('api');
+    const form=$('#register-form');
+    form.dataset.refreshId=selected.id;
+    form.elements.title.value=selected.name;
+    form.elements.provider.value=selected.provider;
+    form.elements.category.value=selected.category;
+    form.elements.format.value=selected.api?.format||selected.originalFormat||'JSON';
+    form.elements.path.value=selected.api?.path||'';
+    form.elements.endpoint.placeholder=selected.api?.origin?selected.api.origin+'/…':'원본 요청 주소를 다시 입력하세요';
+    return;
+  }
+  if(act==='unlink-project-source'&&activeProject()&&!selected.sample) {
+    const project=activeProject();
+    if(confirm('이 프로젝트의 참조만 해제할까요? 프로필 보관함과 Drive 원본은 유지됩니다.')) {
+      persistWorkspace(updateProject(state.workspace,project.id,{sourceIds:project.sourceIds.filter(id=>id!==selected.id)}));
+      state.detail=null;render();
+    }
+    return;
+  }
   if (act==='analyze-source') {state.planContext=selected.sample?null:{title:selected.name,ids:[selected.id]};selectInput(selected.sample?'sample':'custom');
     const data=selected.sample?[]:getSourceData(selected).rows;
     state.topic=selected.indicator?'custom-'+selected.id:['aging','heat','care'].find(topic=>data.some(row=>metric(row,topic)!==null))??state.topic;
@@ -1544,6 +1787,11 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   const element=event.target;
+  if(element.matches('#register-form input[name="file"]')) driveSourceRef=null;
+  if(element.id==='cloud-automatic'&&cloudSync) {
+    try {cloudSync.configure({automatic:element.checked});if(element.checked) cloudSync.notify('workspace-v2');} catch(error) {toast(error.message);}
+    return;
+  }
   if (element.matches('#project-create-form [name="projectType"]')) {setTemplate(element.form,element.value);return;}
   if (element.matches('[data-analysis-picker]')) {
     const data=new FormData(element.form);
@@ -1604,6 +1852,11 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
+  if(['cloud-migration','cloud-upload','cloud-replace','cloud-restore-file'].includes(form.id)) {
+    event.preventDefault();
+    if(cloudSync) void submitStorage(form);
+    return;
+  }
   if (form.id==='login-form'||form.id==='signup-form') {event.preventDefault();void submitAuth(form);return;}
   if (form.hasAttribute('data-budget-form')) {
     event.preventDefault();
@@ -1856,7 +2109,7 @@ function advanceSetup() {
     !draft.interests?.length&&!draft.custom?.trim()&&'관심 분야를 선택하거나 직접 입력해 주세요.'
   ][step];
   if (message) {$('#setup-error').textContent=message;return;}
-  if (step<5) {showSetupStep(step+1);return;}
+  if (step<6) {showSetupStep(step+1);return;}
   const current=activeProfile();
   const editing=Boolean(current)&&!state.creatingProfile&&current.type==='personal'&&current.ownerScope===(auth.user?'account:'+auth.user.id:'browser');
   const profile=createProfile({...draft,id:editing?current.id:undefined,name:draft.name||auth.user?.name||'나의 프로필',workspaceName:draft.workspaceName||'나의 AI 데이터 스튜디오',ownerScope:auth.user?'account:'+auth.user.id:'browser',type:'personal',custom:draft.custom?.trim()??'',goal:draft.goal?.trim()??''});
@@ -1864,7 +2117,11 @@ function advanceSetup() {
   next={...next,activeProfileId:profile.id,activeProjectId:null};
   if (!storage.writeWorkspace(next)) return;
   state.workspace=next;state.creatingProfile=false;
-  location.hash=workspaceRoute(profile.id,'home');
+  if(draft.storageMode==='현재 기기에만 저장할래요') cloudSync?.configure({mode:'local'});
+  if(draft.storageMode==='개인 클라우드에 저장할래요') {
+    state.activeProfileId=profile.id;state.activeProjectId=null;state.profile=profile;
+    location.hash=auth.user?'profile':'account';
+  } else location.hash=workspaceRoute(profile.id,'home');
 }
 
 async function runWelcomeDemo(question) {
@@ -1908,10 +2165,9 @@ async function submitAuth(form) {
     const response=await fetch('/api/auth/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,email:values.email,password:values.password})});
     const payload=await response.json();
     if (!response.ok||!payload.user) throw new Error(payload.error||'계정 요청에 실패했습니다.');
-    auth.user=payload.user;
-    state.config.signedIn=true;
-    if (mode==='signup') {state.creatingProfile=true;location.hash='setup';}
-    else location.hash='projects';
+    try {localStorage.setItem('data-ai-session-change',crypto.randomUUID());} catch { /* The account binding is also enforced by the Worker. */ }
+    location.hash=mode==='signup'?'setup':'projects';
+    location.reload();
   } catch(error) {
     auth.error=error.message;
     form.querySelector('[role="alert"]').textContent=auth.error;
@@ -1920,21 +2176,45 @@ async function submitAuth(form) {
 
 async function logout() {
   try {
+    cloudSync?.stop();
+    await cloudSync?.flush();
     const response=await fetch('/api/auth/logout',{method:'POST'});
     if (!response.ok) throw new Error('로그아웃에 실패했습니다.');
-    auth.user=null;auth.error='';state.config.signedIn=false;
-    state.assistant.open=false;state.sources=[];sourceScopeNonce++;
-    state.activeProfileId=null;state.activeProjectId=null;state.profile=null;
+    try {localStorage.setItem('data-ai-session-change',crypto.randomUUID());} catch { /* The account binding is also enforced by the Worker. */ }
     location.hash='account';
-    syncRoute();
-  } catch(error) {toast(error.message);}
+    location.reload();
+  } catch(error) {cloudSync?.resume();toast(error.message);}
 }
 
-try {
-  const response=await fetch('/api/auth/session',{signal:AbortSignal.timeout(3000)});
-  if (response.ok) {const payload=await response.json();auth.user=payload.user;}
-} catch { /* Guest workspace remains available. */ }
+if(auth.user) cloudSync=createSyncManager({storage,userId:auth.user.id,provider:cloudProvider,onStatus:renderStorage,onRestore:refreshFromCache,
+  onApplying:enabled=>{$('#main').inert=enabled;$('#sidebar').inert=enabled;}});
+window.addEventListener('storage',event=>{
+  if(event.key==='data-ai-session-change') {cloudSync?.stop();location.reload();}
+});
 syncRoute();
+if(cloudSync) {
+  const result=new URLSearchParams(location.search).get('storage');
+  if(result) {
+    history.replaceState(null,'',location.pathname+location.hash);
+    if(result!=='connected') toast('Google Drive 연결을 완료하지 못했습니다. 접근 동의와 설정을 확인해 주세요.');
+  }
+  const connectCache=()=>void cloudSync.refresh().then(status=>{
+    if(!status?.connected) return;
+    const hasPersonal=state.workspace.profiles.some(p=>p.type==='personal'&&p.ownerScope==='account:'+auth.user.id);
+    if(cloudSync.settings().mode==='auto'&&!hasPersonal&&cloudSync.view().heads.some(h=>h.key==='workspace'&&!h.deleted)) cloudSync.configure({mode:'drive'});
+    if(cloudSync.settings().mode==='drive'&&cloudSync.settings().automatic) return cloudSync.sync();
+  }).catch(()=>{});
+  connectCache();
+  window.addEventListener('online',connectCache);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='visible'&&cloudSync.settings().mode==='drive'&&cloudSync.settings().automatic)
+      void cloudSync.sync().catch(()=>{});
+  });
+  setInterval(()=>{
+    if(document.visibilityState==='visible'&&navigator.onLine&&cloudSync.settings().mode==='drive'&&cloudSync.settings().automatic&&cloudSync.view().status!=='conflict')
+      void cloudSync.sync().catch(()=>{});
+  },90000);
+}
 try {
   const profile=activeProfile();
   if (profile||!state.activeProfileId) await loadProfileSources(profile?.id);

@@ -1,6 +1,6 @@
 const defaultPrefix = 'city-twin-';
 
-export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}) {
+export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{},onChange=()=>{}}={}) {
   let sourceStore;
   let sourceWrites=Promise.resolve();
 
@@ -11,7 +11,11 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
 
   function write(key, value) {
     try {
-      localStorage.setItem(prefix+key, JSON.stringify(value));
+      const text=JSON.stringify(value);
+      if (localStorage.getItem(prefix+key)!==text) {
+        localStorage.setItem(prefix+key,text);
+        onChange(key);
+      }
       return true;
     } catch {
       onError('브라우저 저장 공간을 확인해 주세요.');
@@ -20,7 +24,7 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
   }
 
   function remove(key) {
-    try { localStorage.removeItem(prefix+key); return true; }
+    try { localStorage.removeItem(prefix+key);onChange(key);return true; }
     catch { return false; }
   }
 
@@ -39,7 +43,7 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
     return new Promise((resolve,reject)=>{
       const transaction=db.transaction('workspace',update?'readwrite':'readonly');
       const store=transaction.objectStore('workspace');
-      const key=`sources:${scopeId}`;
+      const key=prefix===defaultPrefix?`sources:${scopeId}`:`${prefix}sources:${scopeId}`;
       const request=store.get(key);
       let stored;
       request.onsuccess=()=>{
@@ -65,7 +69,10 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
     const task=sourceWrites.then(async()=>{
       const db=await openSourceStore().catch(()=>null);
       if (db) {
-        try { return await sourceRecord(db,update,scopeId); }
+        try {
+          const result=await sourceRecord(db,update,scopeId);
+          onChange(`sources:${scopeId}`);return result;
+        }
         catch { throw new Error('브라우저 저장 공간을 확인하거나 자료를 나누어 등록해 주세요.'); }
       }
       const updated=update(currentSources);
@@ -81,6 +88,11 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
   const readProject = (projectId,key,fallback) => read(`project:${projectId}:${key}`,fallback);
   const writeProject = (projectId,key,value) => write(`project:${projectId}:${key}`,value);
   const clearProject = projectId => ['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results'].map(key=>remove(`project:${projectId}:${key}`)).every(Boolean);
+  const keys = (start='')=>{
+    try {
+      return Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(key=>key?.startsWith(prefix+start)).map(key=>key.slice(prefix.length));
+    } catch {return [];}
+  };
 
-  return {read, write, remove, loadSources, updateSources, readWorkspace, writeWorkspace, readProject, writeProject, clearProject};
+  return {read, write, remove, loadSources, updateSources, readWorkspace, writeWorkspace, readProject, writeProject, clearProject, keys};
 }

@@ -5,7 +5,7 @@
 1. `scripts/dev.mjs`가 로컬 HTTP 서버를 시작합니다.
 2. `worker/index.js`가 정적 자산과 `/api/*` 요청을 라우팅합니다.
 3. 브라우저는 `public/app.js`를 진입점으로 사용합니다.
-4. 화면 상태는 메모리에, 프로필·프로젝트 메타데이터와 프로젝트별 설정은 `localStorage`에, 프로필별 등록 데이터는 IndexedDB에 저장합니다.
+4. 화면은 계정별 `localStorage`와 IndexedDB 캐시에서 상태를 즉시 읽습니다. 별도의 비동기 동기화 관리자가 변경된 파일만 개인 Drive로 보냅니다.
 5. Claude가 설정되지 않았거나 호출에 실패하면 로컬 요약·추천 로직을 사용합니다.
 
 ## 모듈 책임
@@ -32,16 +32,46 @@
 | `public/welcome.js` | 시작·회원·설정 화면 템플릿 |
 | `worker/index.js` | 정적 자산 제공, 환경 설정 노출, Claude 요청 검증·프록시 |
 | `scripts/assets.mjs` | 로컬/배포 서버가 공유하는 정적 자산 명세 |
+| `public/storage/account-cache.js` | 기존 저장소에서 해당 소유자 자료만 계정 캐시로 복사 |
+| `public/storage/storage-provider.js`, `google-drive-provider.js` | 저장소 오류, 파일 한도, Google Drive 파일 및 버전 API, 브라우저 분할 업로드 |
+| `public/storage/workspace-records.js`, `sync-manager.js` | 범위별 JSON 레코드, 비교·복원, 재시도 및 충돌 감지 |
+| `public/storage/storage-view.js` | 저장 방식, 용량, 파일 작업, Google Picker |
+| `worker/cloud-api.js`, `cloud-google.js`, `cloud-schema.sql` | OAuth 상태 및 연결, 암호화, Drive 파일 관리, 버전 인덱스 |
+
+## 개인 클라우드 저장 흐름
+
+```mermaid
+flowchart LR
+    A[편집 및 파일 선택] --> B[계정별 브라우저 캐시]
+    B --> C[변경된 레코드와 SHA-256 계산]
+    C --> D[Worker 세션 확인 및 업로드 준비]
+    D --> E[(메타데이터 DB)]
+    D --> F[Drive 재개 업로드 URL]
+    F --> G[브라우저에서 Drive로 직접 업로드]
+    G --> H[Worker 해시 검증 및 버전 조건부 갱신]
+    H --> E
+    G --> I[(사용자 Google Drive)]
+    I --> J[다운로드·무결성 검증 후 새 기기 복원]
+    J --> B
+```
+
+루트는 `AI Data Studio`입니다. `workspace.json`은 동기화 범위와 고유 ID의 목록입니다. 프로필과 프로젝트 하위에 각각 `profile.json`, `project.json`이 생성됩니다. 프로필의 공유 원본과 프로젝트 상태·보고서는 각각 별도의 레코드입니다. 이전 버전은 사용자 Drive에 다른 파일 ID로 남으며 서버가 최신 포인터를 조건부 갱신합니다. 앱 DB에는 원본 데이터나 생성 문서 본문을 보관하지 않습니다. 폴더 이름은 최초 생성 시 사용하고 연결과 이후 저장은 서버의 안정적인 폴더 ID로 처리합니다.
+
+동기화는 캐시의 SHA-256을 마지막 확인 버전 및 원격 인덱스와 비교합니다. 복사된 자식 파일은 재시도에서 다시 올리지 않습니다. 작업공간 목록은 자식 레코드 뒤에 게시하고, 복원 전에 참조 파일과 해시를 확인합니다. 기기 사본은 IndexedDB에 먼저 백업합니다. 양측에서 같은 파일을 수정했거나 Drive에서 현재 파일을 편집·휴지통으로 옮긴 경우 자동 덮어쓰기를 중단합니다. 외부 변경 여부는 명시적 확인, 읽기 및 갱신 시 검증합니다. 서버 인덱스가 유실된 경우 Drive 파일을 자동 탐색해 재구성하는 기능은 없으므로 운영 DB와 암호화 키를 별도로 보존합니다.
+
+서버는 Google OAuth `drive.file` 권한을 사용하고 상태 난수와 PKCE를 앱 로그인 세션에 결합합니다. Refresh Token은 AES-256-GCM으로 암호화합니다. Picker가 필요할 때만 Access Token을 앱 메모리로 전달합니다. 파일 접근은 세션과 연결 공간으로 제한하고 업로드 메타데이터와 파일명·크기를 검사합니다. 서버 파이프는 고정된 Google URL만 호출하므로 사용자가 임의의 서버 목적지를 지정할 수 없습니다. 브라우저 캐시는 OS와 브라우저 프로필에 의존하며 로그인 세션이 확인된 경우에만 앱에서 열립니다.
+
+OneDrive, Dropbox 및 기관 전용 저장소는 새 어댑터에서 연결 상태, 객체 목록, 버전 조건을 포함한 업로드, 다운로드, 원본 검사, 휴지통 및 버전 이력을 구현하면 같은 동기화 관리자를 사용할 수 있습니다. 공급자별 OAuth 범위, 무결성 판정 및 업로드 방법은 Worker 어댑터에서 처리합니다.
 
 ## 변경 원칙
 
 - 계산 가능한 로직은 `app.js`가 아니라 해당 도메인 모듈에 둡니다.
 - 사용자 입력을 HTML 문자열에 넣을 때는 `escapeHtml`을 거칩니다.
 - 새 `public` 파일은 `scripts/assets.mjs`에 반드시 등록합니다. `npm run check`가 누락을 검사합니다.
-- 저장 형식 v2는 `city-twin-workspace-v2`, `city-twin-project:{projectId}:*`, IndexedDB의 `sources:{profileId}` 키를 사용합니다. 기존 `city-twin-*` 자료는 `기존 작업공간`으로 보존하며 마이그레이션은 반복 실행해도 중복되지 않습니다.
+- 저장 형식 v2의 논리 키는 유지합니다. 기기에서는 `data-ai:account:<id>:` 또는 `data-ai:guest:`로 범위를 나눕니다. 기존 `city-twin-*`과 IndexedDB 원본은 보존하며 이미 같은 캐시에 담긴 값은 이전 작업이 다시 써버리지 않습니다.
 - 예시 프로젝트 ID와 원본 연결을 유지하며 기존 샘플을 V3 유형으로 한 번 이행합니다. 이행 이후 사용자 모듈 선택을 유지합니다. 실무 모델은 `budget-model`, 전문 결과는 `analysis-results`에 저장하고 AI 대화는 프로젝트 또는 프로필 키로 나눕니다.
 - 대구 남구 시연 자료는 `sample` 프로필에서만 자동 노출합니다. 일반 프로필은 명시적으로 등록하거나 연결한 자료만 봅니다.
-- 브라우저 저장 범위 분리는 서버 인증·권한 또는 계정 동기화를 의미하지 않습니다.
+- 계정 로그인과 Drive 동기화는 별도입니다. 로그아웃 또는 권한 철회 후에도 기기 자료 및 기존 Drive 파일을 보존합니다.
 - API 비밀 값은 브라우저 코드나 빌드 결과에 넣지 않고 서버 환경 변수로만 전달합니다.
 
 ## 검증

@@ -1,4 +1,5 @@
 import {handleAuth,sessionUser} from './auth.js';
+import {handleCloud} from './cloud-api.js';
 const assets = /* INLINE_ASSETS */ {};
 const messagesEndpoint = 'https://api.anthropic.com/v1/messages';
 const defaultModel = 'claude-sonnet-4-6';
@@ -141,6 +142,7 @@ export default {
   async fetch(request, env, context) {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/auth/')) return handleAuth(request,env.AUTH_DB,path);
+    if (path.startsWith('/api/cloud/')) return handleCloud(request,env);
     if (path === '/api/config') return json({claudeReady: Boolean(env.ANTHROPIC_API_KEY), naverId: env.NAVER_MAP_CLIENT_ID || '', signedIn: Boolean(await sessionUser(request,env.AUTH_DB).catch(()=>null))});
     if (path === '/api/discover') return discover(request, env);
     if (path === '/api/analyze') return analyze(request, env);

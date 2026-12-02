@@ -17,7 +17,8 @@ test('OAuth state binds to the issuing session and Drive CRUD enforces version a
   const sqlite=new DatabaseSync(':memory:');
   for(const name of ['auth-schema','cloud-schema']) sqlite.exec(readFileSync(new URL('../worker/'+name+'.sql',import.meta.url),'utf8'));
   const AUTH_DB={prepare(sql){return {bind(...args){return {first:()=>sqlite.prepare(sql).get(...args),run:()=>sqlite.prepare(sql).run(...args),all:()=>({results:sqlite.prepare(sql).all(...args)})};}};}};
-  const env={AUTH_DB,APP_BASE_URL:origin,GOOGLE_CLIENT_ID:'mock-client',GOOGLE_CLIENT_SECRET:'mock-secret',TOKEN_ENCRYPTION_KEY:'12'.repeat(32)};
+  const env={AUTH_DB,APP_BASE_URL:origin,GOOGLE_CLIENT_ID:'mock-client',GOOGLE_CLIENT_SECRET:'mock-secret',TOKEN_ENCRYPTION_KEY:'12'.repeat(32),
+    GOOGLE_PICKER_API_KEY:'public-fixture-key',GOOGLE_PICKER_APP_ID:'123456'};
   const userTokens={alice:'a'.repeat(64),bob:'b'.repeat(64)};
   for(const [id,token] of Object.entries(userTokens)) {
     sqlite.prepare('INSERT INTO auth_users VALUES(?,?,?,?,?)').run(id,id+'@example.test',id,'salt','fakehash');
@@ -85,6 +86,10 @@ test('OAuth state binds to the issuing session and Drive CRUD enforces version a
     return p;
   };
   try {
+    const {url:expiredUrl}=await providerFor('alice').connect();
+    const expiredState=new URL(expiredUrl).searchParams.get('state');
+    sqlite.prepare('UPDATE cloud_oauth_states SET expires=0').run();
+    assert.match((await send('/api/cloud/callback?state='+expiredState+'&code=fixture','alice')).headers.get('Location'),/invalid_state/);
     const alice=await authenticate('alice'),bob=await authenticate('bob');
     assert.equal((await alice.getConnectionStatus()).connected,true);
     assert.equal(refreshes,1);
@@ -95,9 +100,18 @@ test('OAuth state binds to the issuing session and Drive CRUD enforces version a
     const first=await alice.uploadFile(key,'test.csv',file,{labels:{profile:'Workspace',project:'Project'}});
     assert.equal(first.revision,1);
     assert.equal(await (await alice.downloadFile(key)).text(),'col\n1');
+    const picker=await alice.picker();
+    assert.deepEqual(picker,{accessToken:'temporary',developerKey:'public-fixture-key',appId:'123456'});
+    assert.equal((await alice.getConnectionStatus()).picker,true);
+    const {file:reference}=await alice.getFileMetadata(key);
+    const picked=await alice.importMetadata(reference.id);
+    assert.deepEqual({name:picked.name,type:picked.type,size:picked.size},{name:'test.csv',type:'text/csv',size:5});
+    assert.equal(await (await alice.importFile(reference.id,picked.sha256)).text(),'col\n1');
+    await assert.rejects(()=>alice.importFile(reference.id,'0'.repeat(64)),{code:'changed'});
     await assert.rejects(()=>bob.downloadFile(key),{code:'missing'});
     const secondRev=await alice.updateFile(key,'test.csv',new Blob(['col\n2']),{base:1});
     assert.equal(secondRev.revision,2);
+    assert.equal((await send('/api/cloud/download?'+new URLSearchParams({key,sha256:first.sha256}),'alice')).status,409);
     assert.equal([...files.values()].filter(f=>f.mimeType==='application/vnd.google-apps.folder'&&f.name==='Project').length,1);
     await assert.rejects(()=>alice.updateFile(key,'test.csv',new Blob(['col\n3']),{base:1}),{code:'conflict'});
     const pointer=sqlite.prepare('SELECT drive_id,sha256 FROM cloud_heads WHERE object_key=?').get(key);

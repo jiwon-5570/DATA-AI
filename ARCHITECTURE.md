@@ -36,6 +36,8 @@
 | `public/storage/storage-provider.js`, `google-drive-provider.js` | 저장소 오류, 파일 한도, Google Drive 파일 및 버전 API, 브라우저 분할 업로드 |
 | `public/storage/workspace-records.js`, `sync-manager.js` | 범위별 JSON 레코드, 비교·복원, 재시도 및 충돌 감지 |
 | `public/storage/storage-view.js` | 저장 방식, 용량, 파일 작업, Google Picker |
+| `public/analysis/tabular-worker.js`, `tabular-engine.js` | 브라우저 작업자, 스트리밍 CSV·TSV, 필터·페이지·집계·결합 |
+| `public/analysis/xlsx-reader.js`, `tabular-view.js` | XLSX 시트·범위 읽기, 압축 검사, 분석 창 및 취소 |
 | `worker/cloud-api.js`, `cloud-google.js`, `cloud-schema.sql` | OAuth 상태 및 연결, 암호화, Drive 파일 관리, 버전 인덱스 |
 
 ## 개인 클라우드 저장 흐름
@@ -62,6 +64,16 @@ flowchart LR
 서버는 Google OAuth `drive.file` 권한을 사용하고 상태 난수와 PKCE를 앱 로그인 세션에 결합합니다. Refresh Token은 AES-256-GCM으로 암호화합니다. Picker가 필요할 때만 Access Token을 앱 메모리로 전달합니다. 파일 접근은 세션과 연결 공간으로 제한하고 업로드 메타데이터와 파일명·크기를 검사합니다. 서버 파이프는 고정된 Google URL만 호출하므로 사용자가 임의의 서버 목적지를 지정할 수 없습니다. 브라우저 캐시는 OS와 브라우저 프로필에 의존하며 로그인 세션이 확인된 경우에만 앱에서 열립니다.
 
 OneDrive, Dropbox 및 기관 전용 저장소는 새 어댑터에서 연결 상태, 객체 목록, 버전 조건을 포함한 업로드, 다운로드, 원본 검사, 휴지통 및 버전 이력을 구현하면 같은 동기화 관리자를 사용할 수 있습니다. 공급자별 OAuth 범위, 무결성 판정 및 업로드 방법은 Worker 어댑터에서 처리합니다.
+
+## V4 파일 분석과 용량
+
+CSV·TSV는 브라우저 작업자에서 바이트를 읽고 행 단위로 필터, 매핑, 집계와 페이지를 계산합니다. 메인 스레드에는 열 목록, 통계와 한 페이지의 행만 전달합니다. 페이지를 바꿀 때 입력을 다시 순회합니다. 결합은 오른쪽 파일의 고유 키와 선택 열을 제한된 인덱스에 유지합니다. 작업 취소와 분석 창 닫기는 작업자를 종료합니다.
+
+XLSX는 브라우저 작업자에서 ZIP의 중앙 디렉터리와 필요한 XML 항목을 읽습니다. Drive에서 가져온 XLSX는 ZIP 임의 접근을 위해 작업자에서 파일 바이트를 버퍼링합니다. ZIP 항목의 압축 해제 크기와 CRC를 검사하고 워크시트 경로를 제한합니다. 파일에는 차트와 스타일이 있을 수 있으며 분석에는 셀 값만 사용합니다.
+
+분석 페이지를 등록하면 원본 파일 식별자, 버전, 열, 시트, 범위, 필터, 집계, 결합과 계산 시간을 기록합니다. Drive 상태와 전문 분석에서 참조한 버전을 비교해 원본 변경 후 재분석 상태를 표시합니다. 앱에 등록한 새 Drive 원본은 프로필 단위 SHA-256과 형식으로 재사용하고 프로젝트에는 참조 키를 저장합니다. Claude 요청은 필요한 작업 요약과 분석 결과 일부를 전달합니다.
+
+대용량 처리는 브라우저에서 실행합니다. Worker는 8 KiB 이하의 파일 작업 메타데이터를 받고 Drive 원본 읽기를 스트리밍합니다. 업로드는 브라우저가 Google resumable URL에 4 MiB 조각을 보냅니다. D1에는 세션, 암호화된 연결, 앱 파일 인덱스와 업로드 상태를 저장합니다. 운영 시 Worker의 128 MB 격리 메모리와 플랜별 CPU·요청 한도, D1의 2 MB 행 한도를 확인합니다. [Workers 한도](https://developers.cloudflare.com/workers/platform/limits/) [D1 한도](https://developers.cloudflare.com/d1/platform/limits/)
 
 ## 변경 원칙
 

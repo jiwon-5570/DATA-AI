@@ -13,7 +13,8 @@ export function createProject(profileId,input={}) {
   const createdAt=input.createdAt||iso();
   const settings=Object.fromEntries(['moduleConfig','menuConfig','analysisConfig','reviewConfig','reportConfig'].map(key=>[key,input[key]||{}]));
   return {id:input.id||stableId('project'),profileId,title:String(input.title||'새 프로젝트'),description:input.description||'',objective:input.objective||'',domain:input.domain||'general',instructions:input.instructions||'',status:input.status||'planning',sourceIds:list(input.sourceIds),workflowIds:list(input.workflowIds),analysisIds:list(input.analysisIds),chatIds:list(input.chatIds),dashboardConfig:input.dashboardConfig||{widgets:[]},enabledModules:list(input.enabledModules),favorite:Boolean(input.favorite),archived:Boolean(input.archived),createdAt,updatedAt:input.updatedAt||createdAt,
-    projectType:input.projectType||'custom',templateId:input.templateId||'',templateVersion:input.templateVersion||0,workflowTemplateId:input.workflowTemplateId||'',dataRequirements:list(input.dataRequirements),...settings};
+    projectType:input.projectType||'custom',templateId:input.templateId||'',templateVersion:input.templateVersion||0,workflowTemplateId:input.workflowTemplateId||'',dataRequirements:list(input.dataRequirements),
+    cloudFileKeys:list(input.cloudFileKeys),...settings};
 }
 
 export function createWorkspaceState(input={}) {

@@ -71,9 +71,10 @@ export function createGoogleDriveProvider(fetcher=(...args)=>fetch(...args),{acc
   const request=(route,payload)=>api(route,payload,fetcher,accountId);
   const json=async(route,payload)=>(await request(route,payload)).json();
   const get=key=>new URLSearchParams({key});
-  const downloadFile=async(key,version)=>{
+  const downloadFile=async(key,version,sha256)=>{
     const params=get(key);
     if(version) params.set('version',version);
+    if(sha256) params.set('sha256',sha256);
     return (await request('download?'+params)).blob();
   };
   const uploadFile=async(key,name,blob,{base=0,labels,onProgress,operation=crypto.randomUUID(),sha256}={})=>{
@@ -106,11 +107,17 @@ export function createGoogleDriveProvider(fetcher=(...args)=>fetch(...args),{acc
     renameFile:(key,base,name)=>json('rename',{key,base,name}),
     deleteFile:(key,base)=>json('trash',{key,base}),
     versions:key=>json('versions?'+get(key)),picker:()=>json('picker',{}),
-    importFile:async id=>{
+    importMetadata:id=>json('import-metadata',{id}),
+    importFile:async (id,expectedHash)=>{
       const response=await request('import',{id});
+      const hash=response.headers.get('X-File-Hash');
+      if(expectedHash&&hash!==expectedHash) {
+        await response.body?.cancel();
+        throw new StorageError('changed','선택한 파일이 변경되었습니다. Picker에서 다시 선택해 주세요.');
+      }
       const blob=await response.blob();
       const name=decodeURIComponent(response.headers.get('X-File-Name')||'');
-      if(await hashBytes(await blob.arrayBuffer())!==response.headers.get('X-File-Hash')) throw new StorageError('integrity','가져온 파일의 무결성을 확인할 수 없습니다.');
+      if(blob.size>maxFileBytes||await hashBytes(await blob.arrayBuffer())!==hash) throw new StorageError('integrity','가져온 파일의 무결성을 확인할 수 없습니다.');
       return new File([blob],name);
     }
   };

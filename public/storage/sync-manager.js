@@ -3,6 +3,7 @@ import {collectWorkspaceRecords,prepareRestore,restoreWorkspaceRecords,managedKe
 
 const cloudMeta='cloud-sync-v1';
 const binaryIn=(heads,key)=>heads.find(head=>head.key===key&&!head.deleted);
+const indexedSize=heads=>heads.reduce((sum,head)=>sum+(head.deleted?0:head.size),0);
 const payloadFor=record=>new Blob([JSON.stringify(record.data)],{type:'application/json'});
 const retryCodes=new Set(['network','unavailable','drive_error','rate_limit','changed']);
 const fault=(code,message)=>new StorageError(code,message);
@@ -18,12 +19,13 @@ export function createSyncManager({storage,userId,provider,onStatus=()=>{},onRes
     try {
       const next=await provider.getConnectionStatus();
       if(!next.connected) conflict=false;
+      const sameSpace=connection?.space===next.space;
       connection=next;
-      publish(next.connected?'ready':'local',{error:null,heads:next.connected?view.heads:[]});
+      publish(next.connected?'ready':'local',{error:null,heads:next.connected&&sameSpace?view.heads:[],indexedBytes:null});
       if(next.connected) {
         const listing=await provider.listFiles();
         if(listing.space!==next.space) throw fault('conflict','Google Drive 계정이 변경되었습니다.');
-        publish('ready',{heads:listing.heads});
+        publish('ready',{heads:listing.heads,indexedBytes:indexedSize(listing.heads)});
       }
       return next;
     } catch(error) {publish(error.code||'offline',{error:error.message});return null;}
@@ -133,7 +135,8 @@ export function createSyncManager({storage,userId,provider,onStatus=()=>{},onRes
     if(!storage.write(cloudMeta,{space:listing.space,entries,at})) throw fault('local_quota','동기화 정보를 저장하지 못했습니다.');
     if(settings().bootstrap) configure({bootstrap:false});
     failures=0;conflict=false;
-    publish('synced',{heads:[...heads.values()],lastSync:at,progress:null});
+    const latest=[...heads.values()];
+    publish('synced',{heads:latest,indexedBytes:indexedSize(latest),lastSync:at,progress:null});
   }
   function sync(options={}) {
     if(running) {retryPending=true;return running;}
@@ -177,7 +180,7 @@ export function createSyncManager({storage,userId,provider,onStatus=()=>{},onRes
     const at=Date.now();
     if(!storage.write(cloudMeta,{space:listing.space,entries,at})) throw fault('local_quota','동기화 정보를 저장하지 못했습니다.');
     configure({mode:'local',bootstrap:false,selection});
-    publish('synced',{heads:listing.heads,lastSync:at,error:null});
+    publish('synced',{heads:listing.heads,indexedBytes:indexedSize(listing.heads),lastSync:at,error:null});
   }
   const head=key=>binaryIn(view.heads,key);
   return {refresh,notify,sync,configure,settings,stop,resume,flush,restoreBackup,restoreRemote,head,view:()=>view,

@@ -249,6 +249,14 @@ td .badge{margin-top:2px}
 .answer{padding:15px;color:#233d57;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem;line-height:1.68}
 dialog{padding:0;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 30px);overflow:auto;border:1px solid #d5e2ee;border-radius:14px;color:var(--ink);box-shadow:0 18px 64px #10274250}
 dialog::backdrop{background:#11294470;backdrop-filter:blur(2px)}
+dialog:has(#tabular-analysis-form){width:min(860px,calc(100vw - 24px));overflow-x:hidden}
+#tabular-analysis-form>[data-analysis-result],#tabular-analysis-form>*{min-width:0}
+#tabular-analysis-form .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr))}
+#tabular-analysis-form .form-grid>[hidden],#tabular-analysis-form [data-analysis-settings][hidden]{display:none}
+#tabular-analysis-form .table-wrap{max-height:360px;overflow:auto}
+#tabular-analysis-form th{position:sticky;top:0}
+#tabular-analysis-form td{max-width:440px;white-space:normal;overflow-wrap:anywhere}
+#tabular-analysis-form progress{width:100%}
 .dialog-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:16px;border-bottom:1px solid #e5ecf4}
 .dialog-head h2{font-size:1.2rem;letter-spacing:-.025em}
 .dialog-head p,dialog>p{margin-top:5px;font-size:.86rem;color:#5b7086}

@@ -12,7 +12,7 @@ function mapChats(input,scope,id) {
 function plainSource(source) {
   const {id,profileId,visibility,origin,provenance,version,createdAt,updatedAt,name,type,category,provider,rows,raw,originalFormat,originalName,mapping,aggregation,indicator,asOf,cloudRef,size,api}=source;
   return {id,profileId,visibility,origin,version,createdAt,updatedAt,name,type,category,provider,rows,raw,originalFormat,originalName,mapping,aggregation,indicator,asOf,cloudRef,size,
-    provenance:provenance?{provider:provenance.provider,registeredAt:provenance.registeredAt}:undefined,
+    provenance:provenance?{provider:provenance.provider,registeredAt:provenance.registeredAt,analysis:provenance.analysis}:undefined,
     api:api?{origin:api.origin,method:'GET',format:api.format,path:api.path,authMode:api.authMode,lastSuccess:api.lastSuccess}:undefined};
 }
 export const managedKey=key=>key==='workspace'||(/^profiles\//.test(key)&&!(/\/(files|reports)\//.test(key)));

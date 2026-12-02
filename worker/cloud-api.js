@@ -14,9 +14,10 @@ const cloudInvalid=()=>cloudProblem(400,'invalid','저장소 요청 내용을 �
 const cloudConflict=()=>cloudProblem(409,'conflict','다른 기기에서 파일을 변경했습니다. 로컬 사본을 유지했습니다.');
 const cloudRedirect=(origin,code)=>new Response(null,{status:303,headers:{Location:origin+'/?storage='+encodeURIComponent(code)+'#profile','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
 const publicHead=({object_key,revision,sha256,size,name,mime,modified,deleted})=>({key:object_key,revision,sha256,size,name,mime,modified,deleted:!!deleted});
+const pickerReady=env=>Boolean(env.GOOGLE_PICKER_API_KEY&&/^\d+$/.test(env.GOOGLE_PICKER_APP_ID||''));
 const cloudWriteLimits=new Map();
 function cloudLimit(user,route) {
-  if(!['connect','begin','commit','probe','import','picker'].includes(route)) return;
+  if(!['connect','begin','commit','probe','import','import-metadata','picker'].includes(route)) return;
   const minute=Math.floor(Date.now()/60000),previous=cloudWriteLimits.get(user);
   const count=previous?.minute===minute?previous.count+1:1;
   if(cloudWriteLimits.size>=2048&&!previous) cloudWriteLimits.delete(cloudWriteLimits.keys().next().value);
@@ -197,13 +198,15 @@ async function cloudCommit(config,space,token,input) {
 
 async function cloudRead(config,space,token,url) {
   const key=url.searchParams.get('key'),id=url.searchParams.get('version');
+  const expected=url.searchParams.get('sha256');
   if(!validRecord(key)||(id!==null&&!operationPattern.test(id))) throw cloudInvalid();
   const record=id?await byOperation(config.db,space,id):await byKey(config.db,space,key);
   if(!record||record.deleted||(id&&(!record.committed||record.object_key!==key))) throw cloudProblem(404,'missing','등록된 파일을 찾을 수 없습니다.');
+  if(expected!==null&&expected!==record.sha256) throw cloudConflict();
   const metadata=await driveJSON(token,driveBase+'/files/'+record.drive_id+'?fields='+objectFields);
   if(metadata.trashed) throw cloudProblem(404,'missing','Drive에서 파일을 복구해 주세요.');
   if(metadata.sha256Checksum!==record.sha256||Number(metadata.size)!==record.size) throw cloudConflict();
-  if(url.pathname.endsWith('/metadata')) return cloudJson({file:{name:metadata.name,size:record.size,modified:metadata.modifiedTime,version:metadata.version,sha256:record.sha256,webViewLink:'https://drive.google.com/open?id='+record.drive_id}});
+  if(url.pathname.endsWith('/metadata')) return cloudJson({file:{id:record.drive_id,key,revision:record.revision,name:metadata.name,size:record.size,modified:metadata.modifiedTime,version:metadata.version,sha256:record.sha256,webViewLink:'https://drive.google.com/open?id='+record.drive_id}});
   const response=await googleCall(token,driveBase+'/files/'+record.drive_id+'?alt=media');
   if(!response.ok) throw await googleError(response);
   const filename=encodeURIComponent(record.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
@@ -245,7 +248,7 @@ async function handleCloud(request,env) {
     const token=await accessFor(config,connection,user.id);
     if(route==='status') {
       const about=await driveJSON(token,aboutURL);
-      return cloudJson({available:true,connected:true,space,account:connection.account,quota:about.storageQuota||{},picker:config.env.GOOGLE_PICKER_API_KEY&&config.env.GOOGLE_PICKER_APP_ID?true:false});
+      return cloudJson({available:true,connected:true,space,account:connection.account,quota:about.storageQuota||{},picker:pickerReady(config.env)});
     }
     if(route==='metadata'||route==='download') return await cloudRead(config,space,token,url);
     if(route==='begin') return await cloudBegin(config,space,token,await cloudBody(request));
@@ -259,15 +262,18 @@ async function handleCloud(request,env) {
       return cloudJson(await probeGoogleSession(uri,op.size));
     }
     if(route==='picker') {
-      if(!config.env.GOOGLE_PICKER_API_KEY||!config.env.GOOGLE_PICKER_APP_ID) throw cloudProblem(503,'unconfigured','Google Picker를 설정해 주세요.');
+      if(!pickerReady(config.env)) throw cloudProblem(503,'unconfigured','Google Picker API 키와 숫자로 된 Cloud 프로젝트 번호를 설정해 주세요.');
       return cloudJson({accessToken:token,developerKey:config.env.GOOGLE_PICKER_API_KEY,appId:config.env.GOOGLE_PICKER_APP_ID});
     }
-    if(route==='import') {
+    if(route==='import'||route==='import-metadata') {
       const {id}=await cloudBody(request);
       if(typeof id!=='string'||!googleId.test(id)) throw cloudInvalid();
       const file=await driveJSON(token,driveBase+'/files/'+id+'?fields='+objectFields);
       const ext=file.name?.split('.').at(-1).toLowerCase();
-      if(file.trashed||!file.sha256Checksum||!Object.hasOwn(fileTypes,ext)||Number(file.size)>maxCloudFile) throw cloudProblem(415,'unsupported','이 파일은 가져올 수 없습니다. 지원 형식과 100 MiB 한도를 확인하세요.');
+      const size=Number(file.size);
+      if(file.trashed||!shaPattern.test(file.sha256Checksum||'')||!Object.hasOwn(fileTypes,ext)||!Number.isSafeInteger(size)||size<1||size>maxCloudFile)
+        throw cloudProblem(415,'unsupported','이 파일은 가져올 수 없습니다. 지원 형식과 100 MiB 한도를 확인하세요.');
+      if(route==='import-metadata') return cloudJson({id,name:file.name,type:file.mimeType||fileTypes[ext],size,modified:file.modifiedTime,version:file.version,sha256:file.sha256Checksum});
       const response=await googleCall(token,driveBase+'/files/'+id+'?alt=media');
       if(!response.ok) throw await googleError(response);
       return new Response(response.body,{headers:{'Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':'no-store','X-File-Name':encodeURIComponent(file.name),'X-File-Hash':file.sha256Checksum}});

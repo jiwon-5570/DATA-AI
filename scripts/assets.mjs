@@ -20,7 +20,11 @@ export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': [
   '/projects/budget-views.js': ['projects/budget-views.js', 'text/javascript'],
   '/projects/analysis.js': ['projects/analysis.js', 'text/javascript'],
   '/samples/specialist-data.js': ['samples/specialist-data.js', 'text/javascript'],
-  '/analysis/profiling.js': ['analysis/profiling.js', 'text/javascript']};
+  '/analysis/profiling.js': ['analysis/profiling.js', 'text/javascript'],
+  '/analysis/tabular-engine.js': ['analysis/tabular-engine.js', 'text/javascript'],
+  '/analysis/xlsx-reader.js': ['analysis/xlsx-reader.js', 'text/javascript'],
+  '/analysis/tabular-worker.js': ['analysis/tabular-worker.js', 'text/javascript'],
+  '/analysis/tabular-view.js': ['analysis/tabular-view.js', 'text/javascript']};
 
 export async function loadAssets() {
   return Object.fromEntries(await Promise.all(Object.entries(assetManifest).map(async ([path, [file, mime]]) => [

@@ -23,6 +23,7 @@ import {parseRoute, workspaceRoute, projectRoute} from './core/router.js';
 import {addProfile, addProject, createProfile, createProject, projectsFor, updateProject} from './workspace/models.js';
 import {createSampleWorkspaceInstance, syncSampleProjects} from './samples/daegu-profile.js';
 import {profileRows} from './analysis/profiling.js';
+import {openTabularDialog,supportsAnalysis} from './analysis/tabular-view.js';
 import {applyCreditUsage, createCreditWallet, creditLabel} from './core/credits.js';
 const nav = {
   'workspace-home':['워크스페이스 홈','home'], 'project-overview':['프로젝트 개요','layers'], 'workspace-missing':['워크스페이스 오류','search'],
@@ -198,7 +199,8 @@ async function sendAssistantQuestion(question) {
         context.work={section:projectSection,sample:!!model.sample,year:model.fiscal.year,available:result.available,allocated:result.allocated,violations:result.violations.slice(0,12),programs:result.lines.slice(0,12),revision:model.revision};
       } else if (analysisSections.has(projectSection)) {
         const result=analysisRecord()?.result;
-        if (result) context.work={section:projectSection,headers:result.headers,rows:result.rows.slice(0,12),note:result.note,provenance:result.provenance};
+        if (result) context.work={section:projectSection,headers:result.headers,rows:result.rows.slice(0,12),note:result.note,
+          provenance:result.provenance.map(({name,version,sample})=>({name,version,sample}))};
       }
       const payload=JSON.stringify({question,context});
       const response=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:payload.length<=15000?payload:JSON.stringify({question,context:{project:context.project,page:context.page,work:context.work?{section:projectSection,revision:context.work.revision}:null}})});
@@ -458,16 +460,19 @@ function geography() {
     <div class="dashboard-bottom">${section('지역·지점별 상세 데이터',`<div class="table-wrap"><table><thead><tr><th>지역·지점</th><th>전체 인구</th><th>65세 이상</th><th>시설 수</th><th>${escape(topic.label)}</th></tr></thead><tbody>${d.map(row=>`<tr><td>${escape(row.name)}</td><td>${fmt(row.population)}</td><td>${fmt(row.senior)}</td><td>${fmt(row.facilities)}</td><td>${metric(row,state.topic)===null?'자료 없음':fmt(metric(row,state.topic))+escape(topic.unit)}</td></tr>`).join('')}</tbody></table></div>`)}</div>`;
 }
 
+const fileSourceTypes=['CSV','TSV','XLSX','JSON','GeoJSON','XML'];
+const sourceStorageLabel=source=>source.sample?'시연 자료':source.type==='API'?'API 연결':source.origin==='analysis'?'분석 결과':
+  source.cloudRef?'Drive 원본':fileSourceTypes.includes(source.type)?'현재 기기 파일':'직접 입력';
 function sourceTable(list,compact=false) {
   if (!list.length) return empty('조건에 맞는 데이터가 없습니다.');
   return `<div class="table-wrap"><table><thead><tr><th>데이터명</th><th>제공 기관</th><th>분야</th><th>행 수</th><th>매핑 상태</th>${compact?'':'<th>관리</th>'}</tr></thead><tbody>${list.map(source=>{
     const count=Object.values(sourceMapping(source)).filter(Boolean).length;
-    return `<tr><td><button type="button" class="text-button source-button" data-source="${source.id}">${escape(source.name)}</button><div>${badge(source.type,'blue')}</div></td><td>${escape(source.provider)}</td><td>${escape(source.category)}</td><td>${source.rows.length.toLocaleString('ko-KR')}</td><td>${badge(count?'매핑 '+count+'개':'확인 필요',count?'teal':'orange')}</td>${compact?'':`<td><button type="button" class="text-button" data-source="${source.id}">상세 보기</button></td>`}</tr>`;
+    return `<tr><td><button type="button" class="text-button source-button" data-source="${source.id}">${escape(source.name)}</button><div>${badge(source.type,'blue')} ${escape(sourceStorageLabel(source))}</div></td><td>${escape(source.provider)}</td><td>${escape(source.category)}</td><td>${source.rows.length.toLocaleString('ko-KR')}</td><td>${badge(count?'매핑 '+count+'개':'확인 필요',count?'teal':'orange')}</td>${compact?'':`<td><button type="button" class="text-button" data-source="${source.id}">상세 보기</button></td>`}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
 function filteredSources() {
   return scopedSources().filter(source=>{
-    const matches = state.filter==='all' || (state.filter==='api'&&source.type==='API') || (state.filter==='file'&&['CSV','TSV','JSON','GeoJSON','XML'].includes(source.type)) || (state.filter==='manual'&&source.type==='직접 입력');
+    const matches = state.filter==='all' || (state.filter==='api'&&source.type==='API') || (state.filter==='file'&&fileSourceTypes.includes(source.type)) || (state.filter==='manual'&&source.type==='직접 입력');
     return matches&&[source.name,source.provider,source.category].some(value=>value.toLowerCase().includes(state.search.toLowerCase()));
   });
 }
@@ -480,14 +485,14 @@ function dataHub() {
     const options=compatibleAnalyses(source,projectMenu(item).map(menu=>menu.id));
     return options.length?[{project:item,source,options}]:[];
   })).slice(0,24);
-  return `${heading(project?'데이터 및 근거자료':'데이터 보관함','프로젝트에 사용할 자료를 등록하고 열 매핑을 확인하세요.',action('데이터 등록','register',{icon:'plus',primary:true}))}
+  return `${heading(project?'데이터 및 근거자료':'데이터 보관함','프로젝트에 사용할 자료를 등록하고 열 매핑을 확인하세요.',action('CSV·Excel 분석','tabular-analysis')+action('데이터 등록','register',{icon:'plus',primary:true}))}
   ${activeProfile()?.type==='sample'?'':workCard('파일 저장소','<div data-cloud-summary></div><div data-cloud-files></div>')}
   ${requirements.length?workCard('활성 기능에 필요한 자료',`<p>${requirements.map(escape).join(' · ')}</p>`):''}
   ${suggestions.length?workCard('등록 자료로 실행할 수 있는 분석',workTable(['원본','프로젝트','활용 후보'],suggestions.map(({project:item,source,options})=>[escape(source.name),escape(item.title),options.map(id=>`<button class="btn" data-recommend-project="${escape(item.id)}" data-recommend-source="${escape(source.id)}" data-recommend-section="${id}">${projectModules[id].label}</button>`).join(' ') ]))):''}
   ${unlinked.length?workCard('보관함에서 연결',`<form id="project-link-source" class="form"><label>자료<select name="id">${unlinked.map(source=>`<option value="${escape(source.id)}">${escape(source.name)}</option>`).join('')}</select></label><button class="btn">연결</button></form>`):''}
   <div class="stats data-stats">${[
     ['전체 데이터',visible.length,'database','blue'],['API 연동',visible.filter(source=>source.type==='API').length,'link','teal'],
-    ['파일 데이터',visible.filter(source=>['CSV','TSV','JSON','GeoJSON','XML'].includes(source.type)).length,'report','violet'],
+    ['파일 데이터',visible.filter(source=>fileSourceTypes.includes(source.type)).length,'report','violet'],
     ['직접 입력',visible.filter(source=>source.type==='직접 입력').length,'layers','orange']
   ].map(([label,count,glyph,tone])=>`<article class="card stat"><div class="stat-top"><span>${label}</span><div class="tile ${tone}">${icon(glyph,20)}</div></div><strong>${count}<small>개</small></strong></article>`).join('')}</div>
   ${section('등록 데이터',`<div class="data-controls"><div class="tabs">${[['all','전체'],['api','API'],['file','파일'],['manual','직접 입력']].map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${state.filter===key}">${label}</button>`).join('')}</div>
@@ -500,8 +505,10 @@ function sourceDetail(source) {
   const mapped=Object.entries(mapping).filter(([,key])=>key);
   const diagnostics=getSourceData(source);
   const generic=profileRows(source.rows);
-  const reference=source.cloudRef,head=reference&&cloudSync?.head(reference.key);
-  const changed=reference&&head&&head.sha256!==reference.sha256;
+  const reference=source.cloudRef,head=reference&&cloudSync?.view().heads.find(item=>item.key===reference.key);
+  const changed=reference&&head&&(head.deleted||head.sha256!==reference.sha256);
+  const audit=source.provenance?.analysis;
+  const analysis=audit?.original&&audit.settings&&audit.options?.filter&&Array.isArray(audit.columns)?audit:null;
   const consumers=state.workspace.projects.filter(project=>project.profileId===activeProfile()?.id&&project.sourceIds.includes(source.id));
   const delivery=source.sample?'시연 자료':cloudSync?.head('profiles/'+activeProfile()?.id+'/sources/'+source.id)?'Google Drive와 기기':'기기 캐시';
   const info=`<dl class="details"><dt>저장 위치</dt><dd>${delivery}</dd><dt>파일 크기 및 버전</dt><dd>${source.size!=null?fmt(source.size)+'바이트':'확인 불가'} · v${fmt(source.version||1)}</dd><dt>최종 변경</dt><dd>${escape(source.updatedAt||'기록 없음')}</dd><dt>연결 프로젝트</dt><dd>${escape(consumers.map(project=>project.title).join(', ')||'없음')}</dd>${source.api?`<dt>API 호스트 · 방식</dt><dd>${escape(source.api.origin)} · GET</dd><dt>최근 성공</dt><dd>${escape(source.api.lastSuccess)}</dd>`:''}</dl>`;
@@ -512,8 +519,11 @@ function sourceDetail(source) {
     <div class="form-grid"><label>추가로 분석할 숫자 열<select name="indicator"><option value="">사용 안 함</option>${numericColumns(source).map(key=>`<option value="${escape(key)}" ${source.indicator?.key===key?'selected':''}>${escape(key)}</option>`).join('')}</select></label><label>사용자 지표 이름<input name="indicator-label" maxlength="60" value="${escape(source.indicator?.label)}"></label><label>단위<input name="indicator-unit" maxlength="20" placeholder="예: 건, 분, %" value="${escape(source.indicator?.unit)}"></label><label>사용자 지표 집계<select name="indicator-aggregation">${aggregationOptions(source.indicator?.aggregation)}</select></label></div>
     <p class="note">지역명·지역코드 또는 좌표로 행을 구분합니다. 지역별 수치가 여러 개라면 기준일 열이나 집계 방식을 지정하세요.</p>
     <div class="form-actions"><button class="btn primary">매핑 저장</button></div></form>`);
-  return `${heading(escape(source.name),'데이터 관리센터 / 데이터 분석 결과',action('목록','go-data')+action('원본 데이터 다운로드','download-source',{icon:'download'})+(source.type==='API'?action('API 데이터 갱신','refresh-api-source'):'')+(source.sample?'':action('삭제','delete-source')))}
-    ${workCard('저장 위치 및 원본 정보',info+(changed?'<p class="form-error">Drive에서 새 원본 버전을 확인했습니다. 현재 분석은 이전에 등록한 스냅샷을 사용합니다.</p>':'')+(activeProject()&&!source.sample?action('이 프로젝트에서 연결 해제','unlink-project-source'):''))}
+  return `${heading(escape(source.name),'데이터 관리센터 / 데이터 분석 결과',action('목록','go-data')+action(analysis&&!reference?'등록된 결과 다운로드':'원본 데이터 다운로드','download-source',{icon:'download'})+(source.type==='API'?action('API 데이터 갱신','refresh-api-source'):'')+(source.sample?'':action('삭제','delete-source')))}
+    ${workCard('저장 위치 및 원본 정보',info+(changed?'<p class="form-error">Drive 원본이 변경되었거나 삭제되었습니다. 최신 원본으로 다시 분석해 주세요.</p>':'')+(head&&!head.deleted&&analysis?`<button class="btn" data-storage-action="analyze-file" data-cloud-key="${escape(head.key)}">원본 다시 분석</button>`:'')+(activeProject()&&!source.sample?action('이 프로젝트에서 연결 해제','unlink-project-source'):''))}
+    ${analysis?workCard('분석 출처',`<dl class="details"><dt>원본과 버전</dt><dd>${escape(analysis.original.name)} · ${escape(analysis.original.version)}</dd><dt>시트 및 범위</dt><dd>${escape(analysis.settings.sheet||'—')} · ${escape(analysis.settings.range||'전체')}</dd><dt>분석 열</dt><dd>${escape(analysis.columns.join(', '))}</dd><dt>필터</dt><dd>${escape(analysis.options.filter.column?[analysis.options.filter.column,analysis.options.filter.operator,analysis.options.filter.value].join(' '):'전체')}</dd><dt>등록 범위</dt><dd>${fmt(analysis.matched)}개 결과 중 ${fmt(analysis.page)}페이지</dd><dt>집계</dt><dd>${escape(analysis.options.group||'전체')} · ${escape(analysis.options.value||'행 수')}${analysis.numeric?' · 합계 '+fmt(analysis.sum):''}</dd><dt>분석 시간</dt><dd>${escape(analysis.at)}</dd></dl>`):''}
+    ${Array.isArray(analysis?.groups)&&analysis.groups.length?workCard('저장된 그룹 집계',workTable(['그룹','행','합계','평균'],
+      analysis.groups.slice(0,200).map(group=>[escape(group.key),fmt(group.count),group.numeric?fmt(group.sum):'—',group.numeric?fmt(group.sum/group.numeric):'—']))+(analysis.groups.length>200?'<p class="note">처음 200개 그룹을 표시합니다.</p>':'')):''}
     <div class="split detail-split">
     ${section('데이터 식별 결과',`<dl class="details"><dt>데이터 분류</dt><dd>${escape(source.category)}</dd><dt>대상 범위</dt><dd>${source.sample?'대구광역시 남구':'등록 자료의 지역과 지점'}</dd><dt>제공 기관</dt><dd>${escape(source.provider)}</dd><dt>형식</dt><dd>${escape(source.type)}</dd><dt>데이터 행 수</dt><dd>${source.rows.length}개</dd><dt>매핑 열</dt><dd>${mapped.length} / ${cols.length}개</dd><dt>식별된 지역·지점</dt><dd>${diagnostics.rows.length}개</dd><dt>지역을 식별하지 못한 행</dt><dd>${diagnostics.unnamed}개</dd><dt>유효하지 않은 수치</dt><dd>${diagnostics.invalid}개</dd><dt>집계에서 제외된 중복 지표</dt><dd>${diagnostics.conflicts}개</dd></dl>`,source.sample?badge('시연용 샘플'):badge('등록 데이터','blue'))}
     ${section('데이터 항목 매핑',`<div class="table-wrap"><table><thead><tr><th>원본 항목</th><th>표준 항목</th><th>상태</th></tr></thead><tbody>${cols.map(column=>`<tr><td>${escape(column.key)}</td><td>${escape(mapped.filter(([,key])=>key===column.key).map(([field])=>fieldLabels[field]).join(', ')||'—')}</td><td>${mapped.some(([,key])=>key===column.key)?badge('매핑 완료'):badge('확인 필요','orange')}</td></tr>`).join('')}</tbody></table></div>`)}
@@ -956,7 +966,15 @@ function personalProjectLinks() {
 function specialistView() {
   const project=activeProject(), section=projectSection, linked=scopedSources();
   const title=projectModules[section]?.label||'예산 최적화';
-  if (analysisSections.has(section)) return heading(title,escape(project.title))+analysisView(section,linked,analysisDraft||analysisRecord());
+  if (analysisSections.has(section)) {
+    const record=analysisDraft||analysisRecord();
+    const stale=record?.result?.provenance?.some(item=>{
+      const source=linked.find(entry=>entry.id===item.id);
+      const head=source?.cloudRef&&cloudSync?.view().heads.find(entry=>entry.key===source.cloudRef.key);
+      return !source||(source.version||1)!==item.version||(head&&(head.deleted||head.sha256!==source.cloudRef.sha256));
+    });
+    return heading(title,escape(project.title))+(stale?'<p class="notice">연결한 데이터가 변경되었습니다. 최신 자료로 다시 분석해 주세요.</p>':'')+analysisView(section,linked,record);
+  }
   return heading(title,escape(project.title))+budgetView(section,readBudget(),project,linked,projectHref)+(section==='regional-impact'?workCard('배정 예산 지도','<div id="regional-budget-map" class="map"></div><p class="note">지역별 배정액은 표에서 확인하세요. 지도는 등록 좌표가 있는 사업만 표시합니다.</p>'):'');
 }
 
@@ -1058,13 +1076,30 @@ function cloudFolder() {
   const profile=activeProfile(),project=activeProject();
   return {scope:'profiles/'+profile.id+(project?'/projects/'+project.id:'')+'/',labels:{profile:profile.name,project:project?.title}};
 }
+const sharedFileScope=()=>ownedProfile()?'profiles/'+state.activeProfileId+'/':null;
+const inCloudFolder=(key,folder=cloudFolder())=>Boolean(folder&&(key.startsWith(folder.scope)||key.startsWith(sharedFileScope()+'files/')));
 function renderStorage() {
   const summary=$('[data-cloud-summary]'), files=$('[data-cloud-files]');
   if(!summary&&!files) return;
   const view=cloudSync?.view(),settings=cloudSync?.settings(),profileIds=new Set(state.workspace.profiles.filter(p=>p.type==='personal'&&p.ownerScope==='account:'+auth.user?.id).map(p=>p.id));
   if(summary) summary.innerHTML=storageSummary(view&&{...view,automatic:settings.automatic},settings?.mode,auth.user,summary.dataset?.cloudSummary==='full',
     state.workspace.profiles.filter(p=>profileIds.has(p.id)),state.workspace.projects.filter(p=>profileIds.has(p.profileId)));
-  if(files&&!files.querySelector('input[type=file]')?.files?.length) files.innerHTML=cloudFilesView(view,cloudFolder()?.scope);
+  if(files&&!files.querySelector('input[type=file]')?.files?.length) {
+    const connections=Object.create(null),projects=projectsFor(state.workspace,state.activeProfileId);
+    for(const project of projects) for(const key of project.cloudFileKeys||[]) (connections[key]??=new Set()).add(project.title);
+    for(const source of state.sources) if(source.cloudRef?.key) {
+      const titles=connections[source.cloudRef.key]??=new Set();
+      for(const project of projects) if(project.sourceIds.includes(source.id)) titles.add(project.title);
+    }
+    for(const key of Object.keys(connections)) connections[key]=[...connections[key]];
+    files.innerHTML=cloudFilesView(view,cloudFolder()?.scope,sharedFileScope(),connections);
+  }
+}
+function linkCloudFiles(keys) {
+  const project=activeProject();
+  if(!project||!keys.length) return;
+  const merged=[...new Set([...(project.cloudFileKeys||[]),...keys])];
+  if(merged.length!==(project.cloudFileKeys||[]).length) persistWorkspace(updateProject(state.workspace,project.id,{cloudFileKeys:merged}));
 }
 function refreshFromCache(next) {
   state.workspace=syncSampleProjects(next);
@@ -1077,22 +1112,122 @@ function refreshFromCache(next) {
   loadProjectState();
   void loadProfileSources(state.activeProfileId);
 }
-async function storeCloudFile(name,blob,group='files',onProgress) {
-  const folder=cloudFolder(),connection=cloudSync?.view().connection;
+async function storeCloudFile(name,blob,group='files',onProgress,pickedHash) {
+  const current=cloudFolder(),manager=cloudSync,provider=cloudProvider,connection=manager?.view().connection;
+  const folder=group==='files'&&current?{scope:sharedFileScope(),labels:{profile:current.labels.profile}}:current;
   if(!folder||!connection?.connected) throw new Error('개인 작업공간에서 Google Drive에 연결해 주세요.');
   const safeName=normalizedFileName(name);
   const labels=Object.fromEntries(Object.entries(folder.labels).filter(([,value])=>value).map(([id,value])=>[id,value.replace(/[\\/\u0000-\u001f\u007f]/g,' ').trim().slice(0,160)||id]));
-  const sha256=await hashBytes(await blob.arrayBuffer());
-  const existing=cloudSync.view().heads.find(h=>h.key.startsWith(folder.scope+group+'/')&&h.name===safeName&&h.sha256===sha256&&!h.deleted);
-  if(existing) return (await cloudProvider.getFileMetadata(existing.key)).file;
+  const sha256=pickedHash||await hashBytes(await blob.arrayBuffer());
+  if(manager!==cloudSync||current.scope!==cloudFolder()?.scope) throw new Error('작업공간이 변경되었습니다.');
+  const existing=manager.view().heads.find(h=>h.key.startsWith(folder.scope+group+'/')&&h.sha256===sha256&&!h.deleted&&
+    (group==='files'?h.name.split('.').at(-1).toLowerCase()===safeName.split('.').at(-1).toLowerCase():h.name===safeName));
+  if(existing) return existing;
   const slot=await hashBytes(new TextEncoder().encode(JSON.stringify([connection.space,folder.scope,group,safeName,sha256])));
   const pending=read('cloud-file-pending',{});
-  const work=pending[slot]||{key:folder.scope+group+'/'+crypto.randomUUID(),operation:crypto.randomUUID()};
+  const extension=safeName.split('.').at(-1).toLowerCase();
+  const originalKey=folder.scope+group+'/'+sha256+'-'+extension;
+  const occupied=manager.view().heads.some(h=>h.key===originalKey);
+  const work=pending[slot]||{key:group==='files'&&!occupied?originalKey:folder.scope+group+'/'+crypto.randomUUID(),operation:crypto.randomUUID()};
   if(!write('cloud-file-pending',{...pending,[slot]:work})) throw new Error('업로드 재개 정보를 저장하지 못했습니다.');
-  const head=await cloudProvider.uploadFile(work.key,safeName,blob,{labels,onProgress,sha256,operation:work.operation});
+  let head;
+  try {head=await provider.uploadFile(work.key,safeName,blob,{labels,onProgress,sha256,operation:work.operation});}
+  catch(error) {
+    if(error.code!=='conflict'||group!=='files') throw error;
+    await manager.refresh();
+    head=manager.head(work.key);
+    if(!head||head.deleted||head.sha256!==sha256) throw error;
+  }
+  if(manager!==cloudSync) return head;
   const latest=read('cloud-file-pending',{});
   delete latest[slot];write('cloud-file-pending',latest);
-  await cloudSync.refresh();return head;
+  await manager.refresh();return head;
+}
+
+function openFileAnalysis(input=null) {
+  const profileId=state.activeProfileId,projectId=activeProject()?.id,account=auth.user?.id,scope=storage;
+  const contextValid=()=>storage===scope&&auth.user?.id===account&&state.activeProfileId===profileId&&activeProject()?.id===projectId;
+  openTabularDialog($('#dialog'),{input,contextValid,async save(result,execution) {
+    const now=new Date().toISOString();
+    const original=file=>({id:file.id||file.key||'local:'+file.name+':'+file.size+':'+file.modified,
+      name:file.name,size:file.size,version:file.sha256||String(file.modified),revision:file.revision});
+    const {left,right,settings,rightSettings,options}=execution;
+    let leftOriginal=left;
+    if(left.blob&&cloudFolder()&&cloudSync?.settings().mode==='drive'&&cloudSync.view().connection?.connected) {
+      const head=await storeCloudFile(left.name,left.blob);
+      if(!contextValid()) return;
+      const {file}=await cloudProvider.getFileMetadata(head.key);
+      if(!contextValid()) return;
+      leftOriginal={...head,id:file.id};
+    }
+    const csvCell=value=>csvQuote(typeof value==='string'&&/^[\s\uFEFF]*[=+@-]/.test(value)&&!Number.isFinite(Number(value))?"'"+value:value);
+    const csv=[result.columns.map(csvCell).join(','),...result.rows.map(row=>result.columns.map(key=>csvCell(row[key])).join(','))].join('\n');
+    const source={id:crypto.randomUUID(),profileId,visibility:'profile',origin:'analysis',name:left.name+' · 분석 '+result.page+'페이지',
+      provider:leftOriginal.key?'Google Drive':'현재 기기',category:'분석 결과',type:left.name.split('.').at(-1).toUpperCase(),sample:false,
+      rows:result.rows,raw:csv,originalFormat:'CSV',originalName:left.name,size:left.size,version:1,createdAt:now,updatedAt:now,
+      cloudRef:leftOriginal.key?{key:leftOriginal.key,id:leftOriginal.id,sha256:leftOriginal.sha256,revision:leftOriginal.revision}:undefined,
+      provenance:{provider:leftOriginal.key?'Google Drive':'현재 기기',registeredAt:now,analysis:{original:original(leftOriginal),
+        joined:right?original(right):null,settings,rightSettings,options,at:now,columns:result.columns,page:result.page,
+        total:result.total,matched:result.matched,missing:result.missing,duplicateCount:result.duplicateCount,
+        joinMatches:result.joinMatches,sum:result.sum,numeric:result.numeric,groups:result.groups}}};
+    await saveSources(current=>[source,...current]);
+    if(scope!==storage||auth.user?.id!==account) return;
+    const project=state.workspace.projects.find(item=>item.id===projectId&&item.profileId===profileId);
+    if(project) {
+      const next=updateProject(state.workspace,project.id,{sourceIds:[...new Set([...project.sourceIds,source.id])]});
+      if(contextValid()) persistWorkspace(next);
+      else if(scope.writeWorkspace(next)) state.workspace=next;
+    }
+    if(!contextValid()) return;
+    $('#dialog').close();state.detail=source.id;render();toast('표 분석 결과를 등록했습니다.');
+  }});
+}
+
+async function selectPickerFiles() {
+  const before=cloudFolder()?.scope,manager=cloudSync,provider=cloudProvider;
+  const current=()=>manager===cloudSync&&cloudFolder()?.scope===before;
+  if(!before) return;
+  const ids=await pickDriveFile(await provider.picker());
+  if(!ids.length||!current()) return;
+  const metadata=await Promise.allSettled(ids.map(id=>provider.importMetadata(id)));
+  if(!current()) return;
+  const files=metadata.filter(item=>item.status==='fulfilled').map(item=>item.value);
+  const errors=metadata.filter(item=>item.status==='rejected').map(item=>item.reason.message);
+  const dialog=$('#dialog');
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">Drive 파일 가져오기</h2>${action('닫기','close')}</div>
+    <p>선택한 원본을 프로필 공유 폴더에 등록합니다.</p>${files.length?workTable(['이름','형식','크기'],files.map(file=>[escape(file.name),escape(file.type),fmt(file.size)+'바이트'])):''}
+    ${errors.length?`<p class="form-error">${escape(errors.join(' · '))}</p>`:''}
+    ${files.length?'<button class="btn primary" type="button" data-picker-import>선택한 파일 가져오기</button>':''}<p role="status" data-picker-status></p>`;
+  dialog.showModal();
+  dialog.querySelector('[data-picker-import]')?.addEventListener('click',async event=>{
+    const button=event.currentTarget,status=dialog.querySelector('[data-picker-status]');
+    button.disabled=true;
+    const imported=[],failures=[];
+    for(const file of files) {
+      if(!current()||!dialog.open) return;
+      status.textContent='가져오는 중 · '+file.name;
+      try {
+        const existing=manager.view().heads.find(head=>head.key.startsWith(sharedFileScope()+'files/')&&head.sha256===file.sha256&&
+          head.name.split('.').at(-1).toLowerCase()===file.name.split('.').at(-1).toLowerCase()&&!head.deleted);
+        const head=existing||await (async()=>{
+          const blob=await provider.importFile(file.id,file.sha256);
+          if(!current()||!dialog.open) throw new Error('가져오기를 취소했습니다.');
+          return storeCloudFile(file.name,blob,'files',undefined,file.sha256);
+        })();
+        imported.push(head);
+      } catch(error) {failures.push(file.name+' · '+error.message);}
+    }
+    if(!current()||!dialog.open) return;
+    linkCloudFiles(imported.map(file=>file.key));
+    renderStorage();
+    if(failures.length) {
+      status.textContent=imported.length+'개 완료 · '+failures.join(' / ');
+      button.disabled=false;return;
+    }
+    dialog.close();
+    if(imported.length===1&&supportsAnalysis(imported[0].name)) await cloudFileAction('analyze-file',imported[0]).catch(error=>toast(error.message));
+    else toast(imported.length+'개 원본을 등록했습니다. 목록에서 분석하거나 프로젝트에 연결할 수 있습니다.');
+  });
 }
 async function storageAction(button) {
   const act=button.dataset.storageAction,key=button.dataset.cloudKey,cloudFile=key&&cloudSync?.head(key);
@@ -1122,18 +1257,10 @@ async function storageAction(button) {
       const records=await collectWorkspaceRecords(storage,auth.user?.id);
       downloadBlob('AI-data-workspace.json',new Blob([JSON.stringify({schema:1,records:[...records].map(([k,v])=>[k,v.data])})],{type:'application/json'}));
     } else if(act==='picker') {
-      const before=cloudFolder()?.scope;
-      const id=await pickDriveFile(await cloudProvider.picker());
-      if(!id||cloudFolder()?.scope!==before) return;
-      const file=await cloudProvider.importFile(id);
-      if(cloudFolder()?.scope!==before) return;
-      if(file.size<=2000000&&tabularDriveTypes.includes(file.name.split('.').at(-1).toLowerCase())) {
-        useDriveFile(file);
-      } else if(confirm('이 파일을 현재 작업공간의 Drive 폴더로 복사할까요?')) {
-        await storeCloudFile(file.name,file);toast('Drive 원본 파일을 저장했습니다.');
-      }
-    } else if(cloudFile&&cloudFolder()&&cloudFile.key.startsWith(cloudFolder().scope)) {
-      if(act==='version-download') downloadBlob(cloudFile.name,await cloudProvider.downloadFile(key,button.dataset.version));
+      await selectPickerFiles();
+    } else if(cloudFile&&inCloudFolder(cloudFile.key)) {
+      if(act==='link-file') {linkCloudFiles([key]);toast('프로젝트에 원본을 연결했습니다.');}
+      else if(act==='version-download') downloadBlob(cloudFile.name,await cloudProvider.downloadFile(key,button.dataset.version));
       else await cloudFileAction(act,cloudFile);
     }
   } catch(error) {toast(error.message);}
@@ -1141,6 +1268,13 @@ async function storageAction(button) {
 }
 
 async function cloudFileAction(act,file) {
+  if(act==='analyze-file') {
+    const before=cloudFolder()?.scope,accountId=auth.user?.id;
+    const {file:metadata}=await cloudProvider.getFileMetadata(file.key);
+    if(cloudFolder()?.scope!==before||auth.user?.id!==accountId) return;
+    openFileAnalysis({...file,id:metadata.id,accountId});
+    return;
+  }
   if(act==='download') {downloadBlob(file.name,await cloudProvider.downloadFile(file.key));return;}
   if(act==='register-file') {
     const before=cloudFolder()?.scope;
@@ -1205,11 +1339,15 @@ async function submitStorage(form) {
       const onProgress=(sent,total)=>{button.textContent='Drive 저장 중 '+Math.floor(100*sent/total)+'%';};
       if(form.id==='cloud-replace') {
         const entry=cloudSync.head(form.dataset.cloudKey),folder=cloudFolder();
-        if(!entry||!folder||!entry.key.startsWith(folder.scope)||entry.name.split('.').at(-1).toLowerCase()!==normalizedFileName(file.name).split('.').at(-1).toLowerCase())
+        if(!entry||!inCloudFolder(entry.key,folder)||entry.name.split('.').at(-1).toLowerCase()!==normalizedFileName(file.name).split('.').at(-1).toLowerCase())
           throw new Error('현재 파일과 같은 확장자를 선택하세요.');
         await cloudProvider.updateFile(entry.key,entry.name,file,{base:entry.revision,labels:folder.labels,onProgress});
         $('#dialog').close();await cloudSync.refresh();
-      } else await storeCloudFile(file.name,file,'files',onProgress);
+      } else {
+        const before=cloudFolder()?.scope,manager=cloudSync;
+        const head=await storeCloudFile(file.name,file,'files',onProgress);
+        if(manager===cloudSync&&cloudFolder()?.scope===before) linkCloudFiles([head.key]);
+      }
       form.reset();toast('Google Drive에 저장했습니다.');renderStorage();
     } else if(form.id==='cloud-migration') {
       const [kind,id]=String(data.get('scope')).split(':');
@@ -1251,7 +1389,7 @@ function openRegistration(method='') {
   const dialog=$('#dialog');
   if (!method) {
     dialog.innerHTML=`<div class="dialog-head"><div><h2 id="dialog-title">새로운 데이터 등록</h2><p>분석에 사용할 자료의 등록 방식을 선택하세요.</p></div><button type="button" class="close" data-action="close" aria-label="닫기">×</button></div>
-    <div class="method-list">${[['api','API 연동','공공데이터 또는 외부 API 응답 가져오기','link'],['file','파일 업로드','CSV, TSV, JSON, GeoJSON, XML 파일','report'],['manual','직접 입력','소규모 데이터의 열과 행 붙여넣기','layers']].map(([key,title,desc,glyph])=>`<button type="button" data-method="${key}"><div class="tile blue">${icon(glyph,22)}</div><span><strong>${title}</strong><small>${desc}</small></span>${icon('chevron',17)}</button>`).join('')}</div>`;
+    <div class="method-list">${[['api','API 연동','공공데이터 또는 외부 API 응답 가져오기','link'],['file','파일 업로드','CSV, TSV, JSON, GeoJSON, XML 파일','report'],['table','CSV·Excel 분석','열, 필터, 셀 범위를 선택해 등록','database'],['manual','직접 입력','소규모 데이터의 열과 행 붙여넣기','layers']].map(([key,title,desc,glyph])=>`<button type="button" data-method="${key}"><div class="tile blue">${icon(glyph,22)}</div><span><strong>${title}</strong><small>${desc}</small></span>${icon('chevron',17)}</button>`).join('')}</div>`;
   } else {
     const title={api:'API 데이터 등록',file:'파일 데이터 등록',manual:'데이터 직접 입력'}[method];
     dialog.innerHTML=`<div class="dialog-head"><div><h2 id="dialog-title">${title}</h2><p>등록 후 항목 매핑과 미리보기를 확인할 수 있습니다.</p></div><button type="button" class="close" data-action="close" aria-label="닫기">×</button></div>
@@ -1666,6 +1804,7 @@ document.addEventListener('click',event=>{
       [result.district,result.label,result.input==='sample'?'시연용 샘플':'등록 데이터',result.sources?.join(' / '),result.baseline,result.baselineUnit,result.after,result.unit,result.affordable,result.spend,result.budget,result.explanation,result.date]
     ]));return;
   }
+  if (method==='table') {openFileAnalysis();return;}
   if (method) {openRegistration(method);return;}
   if (act==='sidebar-section'&&sidebarSection) {
     state.sidebarSections={...state.sidebarSections,[sidebarSection]:state.sidebarSections?.[sidebarSection]===false};
@@ -1690,6 +1829,7 @@ document.addEventListener('click',event=>{
   }
   if (act==='print-report') {window.print();return;}
   if (act==='register') {openRegistration();return;}
+  if (act==='tabular-analysis') {openFileAnalysis();return;}
   if (act==='close') {$('#dialog').close();return;}
   if (act==='test-api') {const form=$('#register-form');if(form.elements.endpoint.reportValidity()) void register(form,true);return;}
   if (act?.startsWith('go-')) {route(act.slice(3));return;}
@@ -1744,11 +1884,23 @@ document.addEventListener('click',event=>{
     };return;
   }
   if (act==='download-source') {
+    if(selected.cloudRef&&cloudProvider) {
+      const provider=cloudProvider,{key,sha256}=selected.cloudRef;
+      void (async()=>{
+        const current=cloudSync?.view().heads.find(item=>item.key===key);
+        const history=current&&current.sha256!==sha256?await provider.versions(key):null;
+        const version=history?.versions.find(item=>item.sha256===sha256)?.operation;
+        const blob=await provider.downloadFile(key,version,sha256);
+        if(provider===cloudProvider) downloadBlob(selected.originalName||selected.name,blob);
+      })().catch(error=>toast(error.message));
+      return;
+    }
     const format=selected.originalFormat||selected.type;
     const isJson=['JSON','GeoJSON'].includes(format);
     const keys=columns(selected.rows).map(column=>column.key);
     const content=selected.raw??(isJson?JSON.stringify(selected.rows,null,2):csv([keys,...selected.rows.map(row=>keys.map(key=>row[key]))]));
-    download(selected.originalName||selected.name+'.'+(isJson?format.toLowerCase():format==='TSV'?'tsv':format==='XML'?'xml':'csv'),content,isJson?'application/json;charset=utf-8':format==='TSV'?'text/tab-separated-values;charset=utf-8':format==='XML'?'application/xml;charset=utf-8':'text/csv;charset=utf-8');
+    const name=selected.origin==='analysis'?selected.name+'.csv':selected.originalName||selected.name+'.'+(isJson?format.toLowerCase():format==='TSV'?'tsv':format==='XML'?'xml':'csv');
+    download(name,content,isJson?'application/json;charset=utf-8':format==='TSV'?'text/tab-separated-values;charset=utf-8':format==='XML'?'application/xml;charset=utf-8':'text/csv;charset=utf-8');
   }
 });
 document.addEventListener('input',event=>{
@@ -1886,7 +2038,11 @@ document.addEventListener('submit',async event=>{
         if (key.startsWith('opt-')) options[key.slice(4)]=value;
       }
       const result=analyzeRows(projectSection,scopedSources(),mapping,options);
-      result.provenance=result.provenance.map(({id,name,version,sample,provider,originalName})=>({id,name,version:version||1,sample,provider,originalName}));
+      result.provenance=result.provenance.map(({id,name,version,sample,provider,originalName})=>{
+        const source=scopedSources().find(item=>item.id===id);
+        return {id,name,version:version||1,sample,provider,originalName,originalFileId:source?.cloudRef?.id,
+          originalVersion:source?.cloudRef?.sha256,columns:source?.provenance?.analysis?.columns};
+      });
       const id=activeProject().id,records=storage.readProject(id,'analysis-results',{});
       if (storage.writeProject(id,'analysis-results',{...records,[projectSection]:{mapping,options,result,at:new Date().toISOString()}})) {analysisDraft=null;render();}
     } catch(error) {toast(error.message);}

@@ -7,3 +7,8 @@ node_modules/
 !.openai/hosting.json
 .tmp-*
 .data-ai-auth.sqlite*
+*.sqlite
+*.sqlite-*
+client_secret*.json
+credentials.json
+oauth-client*.json

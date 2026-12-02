@@ -5,6 +5,8 @@
   "type": "module",
   "engines": {"node": ">=22"},
   "scripts": {
+    "cloud:setup": "node scripts/prepare-cloud-env.mjs",
+    "benchmark:tabular": "node scripts/benchmark-tabular.mjs",
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "check": "node scripts/check.mjs",

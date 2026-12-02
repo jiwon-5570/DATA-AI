@@ -78,7 +78,8 @@ V3 정책 예산 프로젝트에서는 **재정 현황 분석 → 정책사업 �
 ## 데이터 범위
 
 - 기본 13개 행정동의 수치와 도형은 시연 자료입니다. 정책 시뮬레이션의 설치 단가, 고령자 수용 인원 및 취약도 개선 폭은 예시 가정입니다.
-- CSV, TSV, JSON, GeoJSON, 공공 API의 item 목록 형식 XML, CSV 직접 입력을 지원합니다. 파일은 2 MB, 최대 10,000행·100열입니다. 파일 인코딩은 UTF-8과 CP949를 감지합니다. Excel 자료는 CSV로 내보낸 뒤 등록하세요. GeoJSON은 속성과 위치를 가져오며, 도형이 있는 경우 대표 지점을 표시합니다.
+- **데이터 보관함 → CSV·Excel 분석**에서 CSV, TSV, XLSX를 열고 열·필터·집계를 선택합니다. CSV·TSV는 UTF-8 또는 CP949를 선택합니다. Excel은 워크시트, 셀 범위, 헤더 행을 지정할 수 있습니다. 미리보기 페이지를 등록하면 다른 자료와 같이 열 매핑 및 프로젝트 연결에 사용할 수 있습니다.
+- 일반 데이터 등록은 CSV, TSV, JSON, GeoJSON, 공공 API의 item 목록 형식 XML과 CSV 직접 입력을 지원합니다. 일반 파일 등록 한도는 2 MB, 10,000행, 100열입니다. GeoJSON은 속성과 위치를 가져오며 도형이 있는 경우 대표 지점을 표시합니다.
 - API 등록은 브라우저 CORS를 허용하는 HTTPS GET 엔드포인트의 응답을 한 번 가져옵니다. 응답 배열이 중첩된 경우 `response.body.items` 같은 경로를 입력할 수 있습니다. API 인증 값은 요청할 때만 사용합니다.
 - 기본 기기 저장에서는 브라우저에 데이터를 유지합니다. 계정마다 캐시를 분리합니다. Google Drive를 연결하고 동기화 범위를 승인하면 선택한 프로젝트와 자료를 다른 기기에서도 복원할 수 있습니다.
 
@@ -91,8 +92,9 @@ V3 정책 예산 프로젝트에서는 **재정 현황 분석 → 정책사업 �
 1. Google Cloud Console에서 프로젝트를 선택하고 Drive API를 활성화합니다. 파일 선택 창이 필요하면 같은 프로젝트의 Google Picker API도 활성화합니다. [Google API 활성화 안내](https://developers.google.com/workspace/guides/enable-apis)
 2. Google Auth Platform의 동의 화면을 설정하고 `https://www.googleapis.com/auth/drive.file`을 추가합니다. 외부 테스트 앱이면 테스트 사용자에 연결할 Google 계정을 추가합니다. [Drive OAuth 범위](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
 3. **웹 애플리케이션** OAuth 클라이언트를 생성합니다. 로컬은 예를 들어 `http://127.0.0.1:4000/api/cloud/callback`, 운영은 `https://<운영 도메인>/api/cloud/callback`을 승인된 리디렉션 URI에 등록합니다. 브라우저에서 사용하는 호스트와 포트가 등록값과 정확히 일치해야 합니다. 클라이언트 ID와 비밀값은 서버 설정에만 입력합니다. [웹 서버 OAuth 설정 안내](https://developers.google.com/identity/protocols/oauth2/web-server)
-4. Picker를 쓰려면 같은 Google Cloud 프로젝트 번호와 API 키를 생성하고 키 사용처를 승인된 웹사이트 및 Picker API로 제한합니다. [Picker 설정 안내](https://developers.google.com/workspace/drive/picker/guides/web-picker)
-5. `.env.example`을 참고해 서버 환경 변수에 값을 입력하고 VS Code 터미널에서 `npm run dev`를 실행합니다. 최초 실행 시 로컬 SQLite에 두 SQL 스키마가 자동 적용됩니다.
+4. Picker를 쓰려면 같은 Google Cloud 프로젝트의 숫자 **프로젝트 번호**와 브라우저 API 키를 사용합니다. 키의 웹사이트 제한에 로컬 주소 또는 운영 주소를 등록하고 API 제한에 Google Picker API와 Google Drive API를 추가합니다. [Picker 설정 안내](https://developers.google.com/workspace/drive/picker/guides/web-picker-sample)
+5. VS Code 터미널에서 `npm run cloud:setup`을 실행합니다. 기존 `.env`의 Claude 및 네이버 지도 값을 유지하고 빠진 Google 설정과 비어 있는 암호화 키를 준비합니다. Google에서 받은 JSON의 웹 클라이언트 ID와 비밀값, Picker 키 및 프로젝트 번호는 VS Code에서 `.env`에 직접 입력합니다.
+6. 설정을 저장한 뒤 `npm run dev`로 서버를 시작하거나 재시작하고 `http://127.0.0.1:4000`에 접속합니다. 최초 실행 시 로컬 SQLite에 두 SQL 스키마가 자동 적용됩니다.
 
 | 환경 변수 | 용도 |
 | --- | --- |
@@ -102,22 +104,35 @@ V3 정책 예산 프로젝트에서는 **재정 현황 분석 → 정책사업 �
 | `TOKEN_ENCRYPTION_KEY` | 32바이트 난수의 64자리 16진수. 이전 연결이 있는 환경에서 임의 변경하지 않음 |
 | `GOOGLE_PICKER_API_KEY`, `GOOGLE_PICKER_APP_ID` | 선택 설정. Picker 제한 키와 같은 Cloud 프로젝트 번호 |
 
-암호화 키 생성 명령은 `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`입니다. 출력값을 저장소나 로그에 남기지 마세요.
+환경 설정 명령은 입력이 필요한 변수 이름만 출력합니다. `.env`, OAuth 자격증명 다운로드 및 로컬 SQLite 파일은 Git에서 제외됩니다.
 
 ### 운영 배포 및 확인
 
 운영 계정 DB의 백업을 준비한 뒤 기존 `AUTH_DB`에 `worker/cloud-schema.sql`을 적용합니다. 신규 D1부터 구성하는 경우 `worker/auth-schema.sql`을 먼저 적용합니다. Cloudflare D1에서는 `npx wrangler d1 execute <DB> --remote --file=worker/cloud-schema.sql`을 사용할 수 있습니다. `npm run build` 후 생성된 `dist/server/index.js`를 기존 Worker 런타임에 배포하고 D1 호환 `AUTH_DB` 바인딩과 환경 변수·비밀을 등록합니다. Sites 런타임에서 해당 DB 바인딩을 제공할 수 있는지 운영자가 확인해야 합니다. [Cloudflare D1 배포 안내](https://developers.cloudflare.com/d1/get-started/)
 
-확인 순서는 로그인 → Drive 연결 → 마이페이지에서 계정·용량 확인 → 테스트 프로젝트 이전 → 파일 및 보고서 저장 → 별도 브라우저에서 같은 앱 계정으로 복원 → 연결 해제 뒤 Drive 파일 보존 확인입니다. 실제 Google OAuth 동의, 브라우저 CORS 및 Picker 동작은 운영 자격증명을 사용하는 이 절차로 확인합니다.
+1. 로컬 앱에 로그인한 뒤 **마이페이지 → 저장소 및 동기화 → Google Drive 연결**을 누르고 브라우저에서 직접 동의합니다. 복귀 후 계정과 용량 정보를 확인합니다.
+2. 동기화 범위를 선택하고 프로젝트를 만든 뒤 CSV·XLSX 원본을 업로드합니다. Picker에서 여러 파일을 선택하고 이름·형식·크기를 확인한 뒤 가져옵니다.
+3. 열 매핑, 전문 분석, 대시보드, AI 대화, Word 보고서를 만들고 마지막 동기화 시간을 확인합니다.
+4. 별도 브라우저 프로필에서 같은 앱 계정으로 로그인해 프로젝트와 원본을 다시 엽니다. 다른 앱 계정에서도 자료가 분리되는지 확인합니다. 연결을 해제한 뒤 원본이 Drive에 남는지 확인합니다.
+
+V4 자동 테스트는 Google 응답을 모의해 세션과 OAuth state 결합, PKCE, 암호화된 토큰, 파일 접근 범위, 갱신, Picker 메타데이터, 충돌 및 독립 캐시 복원을 검사합니다. 실제 OAuth 동의, 브라우저에서의 Drive 직접 업로드와 Picker 및 별도 브라우저의 실제 Drive 복원은 이 절차로 확인합니다.
 
 ### 지원 범위 및 운영비
 
-- 원본 파일 업로드는 최대 100 MiB, 분석 등록은 기존 2 MB·10,000행·100열 한도를 따릅니다. CSV, TSV, JSON, GeoJSON, XML은 기존 분석기로 처리합니다. TXT 텍스트 미리보기와 PDF·DOCX·XLSX 원본 열기 및 다운로드를 제공합니다. PDF 내장 뷰어, XLSX 분석기, GeoJSON 전용 미리보기 및 대용량 분석은 별도 범위입니다.
+- 원본 저장 한도는 파일당 100 MiB입니다. 분석 창은 같은 입력 한도에서 CSV·TSV를 스트리밍하고, 최대 256개 입력 열 중 최대 40개를 선택할 수 있습니다. 행 안전 한도는 200만 행이며, 페이지당 최대 50행을 등록합니다. 결합할 파일은 최대 15만 행과 16개 추가 열을 지원하며 결합 키는 고유해야 합니다. 그룹·중복·셀 길이 제한에 도달하면 범위를 줄여 다시 실행할 수 있습니다.
+- XLSX는 일반 ZIP 기반 워크북을 지원합니다. 압축 해제 후 ZIP 항목별 32 MiB, 전체 128 MiB 제한을 적용하며 CRC, 경로, 압축률 및 XML 엔티티를 검사합니다. 시트 수식은 파일에 저장된 계산값을 읽습니다. 매크로, 암호화 파일, ZIP64, 외부 통합 문서 참조는 지원 범위에서 제외합니다.
+- 새 Drive 원본은 프로필 공유 폴더에 저장하고 프로젝트에서 참조합니다. 동일 내용과 확장자를 같은 프로필에서 재사용하면 기존 원본을 연결합니다. 데이터 보관함은 Drive 계정 전체 용량과 앱에 현재 등록된 파일 크기 합계를 각각 표시합니다. 앱 등록본 합계에는 이전 버전과 휴지통 용량이 빠집니다.
+- TXT 텍스트 미리보기와 PDF·DOCX 원본 열기 및 다운로드를 제공합니다. Google 문서·스프레드시트 같은 Google 기본 파일은 CSV나 XLSX 등으로 내보낸 뒤 가져올 수 있습니다.
 - 동기화는 프로젝트 설정, 매핑, 원본 스냅샷, 연구·대화 기록, 분석, 예산·시뮬레이션, 지도 설정 및 보고서에 적용됩니다. 기존 브라우저 API 요청 경로와 선택한 스냅샷 저장을 유지합니다. 예약 API 갱신, 운영 서버의 임의 URL 프록시 및 백그라운드 오프라인 로그인은 별도 범위입니다.
 - UI에서 승인한 소유 계정과 데이터 범위만 사용합니다. 기존 개인 계정 자료는 소유자가 같은 경우에만 해당 계정 캐시로 복사합니다. 게스트 원본은 기존 기기에 남습니다.
 - 저장 비용은 사용자의 Drive 용량을 사용합니다. 분석 모델 호출, Worker 실행·요청 및 응답 트래픽, 메타데이터 DB, 인증 및 모니터링은 별도로 비용이 발생할 수 있습니다. 다운로드 프록시는 스트리밍하며 서버에 파일을 영구 저장하지 않습니다. [Workers 런타임 한도](https://developers.cloudflare.com/workers/platform/limits/)
 - 데이터 상세의 범용 프로파일은 행·열, 숫자/날짜/범주형 열, 결측값, 중복, 고유값과 숫자 범위를 계산합니다. 행정동 매핑은 CITY TWIN AI 관련 분석에서만 별도로 사용합니다.
 - 같은 지역·항목은 최신 기준일의 값이 우선합니다. 같은 기준일에 값이 다르면 데이터 상세에서 합계 또는 평균을 선택할 수 있습니다. 총인구와 고령인구에 서로 다른 기준일이 표시된 경우 비율 집계에서 제외됩니다. 자동 매핑에는 동명, 행정동명, 총인구, 인구수, 65세이상, 고령인구, 시설수, 폭염취약도, 돌봄공백도 등의 열 이름을 사용할 수 있습니다.
+
+### V4 성능 확인
+
+- `npm run benchmark:tabular`로 합성 CSV 18,416,912바이트와 120,000행을 처리했습니다. Windows x64, Intel Core i5-1155G7, Node v24.16.0에서 열 선택, 조건 필터, 20개 그룹 집계, 중복 검사, 50행 미리보기 계산이 793 ms 걸렸습니다. Chrome에서도 같은 파일의 전체 행과 2,400페이지를 확인했고, 첫 50행을 분석 출처와 함께 등록했습니다.
+- Chrome에서 두 시트가 있는 합성 XLSX의 두 번째 시트와 B2:D3 범위, 2행 헤더를 선택해 숫자와 날짜를 확인했습니다.
 
 ## 주요 파일
 

@@ -14,6 +14,7 @@
 .welcome-intro h1 strong{color:#185b9f}
 .welcome-intro p{margin:21px 0;max-width:28rem;color:#526883;line-height:1.75;word-break:keep-all}
 .welcome-demo{padding:clamp(18px,3.1vw,32px);border-radius:20px;box-shadow:0 20px 52px #3155801c}
+.welcome-demo>.form-actions,.welcome-plan-footer{margin:0 0 12px}.welcome-plan-footer{margin:12px 0 0}
 .welcome-form{display:grid;gap:15px}
 .welcome-demo label{display:flex;gap:9px;align-items:center;font-size:1.13rem;font-weight:800}
 .welcome-demo label svg{color:#185b9f;flex:none}

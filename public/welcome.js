@@ -72,6 +72,7 @@ export function welcomeViews({escape, icon, action}) {
             <a class="welcome-secondary" href="#account">${workspaceLabel}</a>
           </div>
           <div class="welcome-demo card">
+            <div class="form-actions">${action('보유 데이터에서 시작','welcome-data-start')}<a class="btn" href="#projects">기존 프로젝트 이어서</a></div>
             <form id="welcome-demo" class="welcome-form">
               <label for="welcome-question">${icon('ai',21)} 어떤 문제를 해결하고 싶나요?</label>
               <textarea id="welcome-question" name="question" rows="3" ${demo.busy?'readonly':''} maxlength="1000" required placeholder="예: 대학생의 통학 시간이 수업 지각과 관련 있는지 알아보고 싶어요.">${escape(demo.question)}</textarea>
@@ -128,7 +129,8 @@ export function welcomeViews({escape, icon, action}) {
       <div><h3>분석 방법</h3><p>${escape(plan.how)}</p></div><div><h3>만들 결과물</h3><p>${escape(plan.output)}</p></div></div>
       ${demo.status?'<p class="note">'+escape(demo.status)+'</p>':''}
       ${plan===demo.starter&&plan.reference?`<p class="note"><a href="${escape(plan.reference.href)}" target="_blank" rel="noopener noreferrer">${escape(plan.reference.label)}</a></p>`:''}
-      ${demo.local?`<div class="welcome-plan-footer">${action('CITY TWIN AI 프로젝트 열기','welcome-map')}</div>`:''}</section>`;
+      ${demo.draft?`<details><summary>핵심 질문과 검증할 가정</summary><ul>${[...demo.draft.questions,...demo.draft.assumptions].map(item=>'<li>'+escape(item)+'</li>').join('')}</ul></details>
+      <div class="welcome-plan-footer">${action('프로젝트 초안 검토','welcome-project-draft')}${demo.local?action('CITY TWIN AI 프로젝트 열기','welcome-map'):''}</div>`:''}</section>`;
   }
   function setup(draft,index,editing) {
     const [title,description]=steps[index];

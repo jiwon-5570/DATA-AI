@@ -99,7 +99,7 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{},onC
   const writeWorkspace = workspace => write('workspace-v2',workspace);
   const readProject = (projectId,key,fallback) => read(`project:${projectId}:${key}`,fallback);
   const writeProject = (projectId,key,value) => write(`project:${projectId}:${key}`,value);
-  const clearProject = projectId => ['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results'].map(key=>remove(`project:${projectId}:${key}`)).every(Boolean);
+  const clearProject = projectId => ['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results','analysis-execution-v5'].map(key=>remove(`project:${projectId}:${key}`)).every(Boolean);
   const keys = (start='')=>{
     try {
       return Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(key=>key?.startsWith(prefix+start)).map(key=>key.slice(prefix.length));

@@ -48,12 +48,16 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   assert.match(custom,/내 실험 프로젝트/);
   assert.doesNotMatch(custom,/CITY TWIN AI|행정과제 발굴|대구 남구/);
   assert.doesNotMatch(element('#sidebar').innerHTML,/CITY TWIN AI|행정과제 발굴|정책 시뮬레이션/);
+  assert.match(custom,/프로젝트 준비도|AI 실행 계획/);
+  assert.match(show(personal,blank,'data'),/프로젝트 데이터 요구사항[\s\S]*World Bank 지표 검색/);
+  assert.match(show(personal,blank,'workflow'),/단계별 작업공간[\s\S]*흐름도[\s\S]*상태 보드/);
   assert.match(show(personal,blank,'simulation'),/사용할 수 없는 프로젝트 기능/);
   location.hash='#home';
   listeners.hashchange();
   const submit=()=>listeners.submit({target:{id:'welcome-demo',elements:{question:{value:'싱크홀을 미리 예측하고 싶어'}}},preventDefault(){}});
   const pending=submit();
   assert.match(element('#main').innerHTML,/싱크홀 위험 구간의 점검 우선순위/);
+  assert.match(element('#main').innerHTML,/프로젝트 초안 검토/);
   assert.match(element('#main').innerHTML,/AI 제안이 도착하면/);
   reply(Response.json({error:'Claude timeout'},{status:502}));
   await pending;
@@ -70,7 +74,7 @@ test('홈 탐색 API는 화면에 필요한 필드만 제공하는 Claude 응답
   try {
     globalThis.fetch=async (_url,options)=>{
       const request=JSON.parse(options.body);
-      assert.equal(request.max_tokens,420);
+      assert.equal(request.max_tokens,620);
       assert.deepEqual(JSON.parse(request.messages[0].content),{question:'싱크홀을 미리 예측하고 싶어'});
       return Response.json({content:[{type:'text',text:JSON.stringify({plans:[
         {title:'도로 점검',missing:['신고 이력'],how:'구간별 비교',output:'점검표'}

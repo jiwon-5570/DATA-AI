@@ -249,6 +249,16 @@ td .badge{margin-top:2px}
 .answer{padding:15px;color:#233d57;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem;line-height:1.68}
 dialog{padding:0;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 30px);overflow:auto;border:1px solid #d5e2ee;border-radius:14px;color:var(--ink);box-shadow:0 18px 64px #10274250}
 dialog::backdrop{background:#11294470;backdrop-filter:blur(2px)}
+dialog:has(.workflow-document),dialog:has(#project-execution){width:min(760px,calc(100vw - 24px))}
+.workflow-document{padding:16px!important}.workflow-block{padding:12px;border:1px solid var(--line);border-radius:8px}
+.workflow-block-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.v5-status-board{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));align-items:start}
+.v5-status-board>.card{padding:12px}.v5-status-board .workflow-node{margin-top:8px}
+.v5-workflow-flow .workflow-node{border-inline-start:3px solid var(--blue,#246ab0)}
+.execution-chart{list-style:none;padding:0;display:grid;gap:8px}
+.execution-chart li{display:grid;grid-template-columns:minmax(65px,1fr) minmax(30px,2fr) auto;align-items:center;gap:8px}
+.execution-chart li span{overflow-wrap:anywhere}.execution-chart meter{width:100%}
+#project-execution .workflow-node{min-width:0}#project-execution .workflow-node>div{min-width:0;width:100%}
 dialog:has(#tabular-analysis-form){width:min(860px,calc(100vw - 24px));overflow-x:hidden}
 #tabular-analysis-form>[data-analysis-result],#tabular-analysis-form>*{min-width:0}
 #tabular-analysis-form .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr))}

@@ -33,7 +33,6 @@ export const welcomeTopics = selected => Object.fromEntries(Object.entries(areas
 
 export function welcomeViews({escape, icon, action}) {
   const brand = '<a class="welcome-brand" href="#home"><span class="brand-icon">'+icon('city',23)+'</span>AI 데이터 스튜디오</a>';
-  const signIn = page => '/signin-with-chatgpt?return_to='+encodeURIComponent('/#'+page);
   const workspaceLabel = '내 작업공간 가기';
   const choice = (name, values, current, multiple=false) => '<div class="welcome-choices">'+values.map(value=>`<label><input type="${multiple?'checkbox':'radio'}" name="${name}" value="${escape(value)}" ${(multiple?current?.includes(value):current===value)?'checked':''}><span>${escape(value)}</span></label>`).join('')+'</div>';
   const field = (label, content) => `<fieldset><legend>${label}</legend>${content}</fieldset>`;
@@ -70,19 +69,25 @@ export function welcomeViews({escape, icon, action}) {
         </section>
       </div>`;
   }
-  function account() {
+  function account(auth={mode:'login',busy:false,error:'',user:null}) {
+    const signup=auth.mode==='signup';
     return `<div class="welcome-header">${brand}<div><a class="btn" href="#home">홈으로 돌아가기</a></div></div>
       <section class="card setup-card welcome-account" aria-labelledby="account-title">
-        <h1 id="account-title" tabindex="-1">내 작업공간</h1>
-        <p>ChatGPT 계정으로 계속할 수 있어요. 회원가입 후에는 사용자 맞춤 설정이 시작돼요.</p>
-        <div class="welcome-account-actions">
-          <a class="btn" href="${signIn('projects')}" target="_top">로그인</a>
-          <a class="btn primary" href="${signIn('setup')}" target="_top" data-setup-signup>회원가입</a>
-        </div>
+        <h1 id="account-title" tabindex="-1">${signup?'회원가입':'로그인'}</h1>
+        <p>${signup?'계정을 만들고 나만의 프로젝트 작업공간을 시작하세요.':'내 계정으로 프로젝트 작업공간을 계속 이용하세요.'}</p>
+        <div class="auth-tabs" role="tablist"><button type="button" data-action="auth-login" aria-pressed="${!signup}">로그인</button><button type="button" data-action="auth-signup" aria-pressed="${signup}">회원가입</button></div>
+        <form id="${signup?'signup-form':'login-form'}" class="welcome-form auth-form">
+          ${signup?'<label>이름<input name="name" autocomplete="name" required minlength="2" maxlength="50" placeholder="이름을 입력하세요"></label>':''}
+          <label>이메일<input type="email" name="email" autocomplete="email" required maxlength="254" placeholder="name@example.com"></label>
+          <label>비밀번호<input type="password" name="password" autocomplete="${signup?'new-password':'current-password'}" required minlength="8" maxlength="128" placeholder="8자 이상 입력하세요"></label>
+          ${signup?'<label>비밀번호 확인<input type="password" name="confirmPassword" autocomplete="new-password" required minlength="8" maxlength="128"></label>':''}
+          <p class="form-error" role="alert">${escape(auth.error||'')}</p>
+          <button class="btn primary" ${auth.busy?'disabled':''}>${auth.busy?'처리 중…':signup?'계정 만들기':'로그인'}</button>
+        </form>
       </section>`;
   }
-  function projects(plans) {
-    const choices = plans.map(plan=>`<li><button type="button" class="project-choice" data-project-id="${escape(plan.id)}"><strong>${escape(plan.title)}</strong></button></li>`).join('');
+  function projects(items=[]) {
+    const choices = items.map(item=>`<li><a class="project-choice" href="${escape(item.href)}"><strong>${escape(item.title)}</strong><small>${escape(item.objective||'목표를 설정해 주세요.')}</small></a></li>`).join('');
     return `<div class="welcome-header"><a class="welcome-brand" href="#projects"><span class="brand-icon">${icon('layers',23)}</span>내 작업공간</a>
       <div><a class="btn" href="#home">홈으로 돌아가기</a></div></div>
       <section class="card setup-card" aria-labelledby="projects-title">
@@ -94,7 +99,7 @@ export function welcomeViews({escape, icon, action}) {
           <span class="project-open">예시 프로필 보기 ${icon('chevron',14)}</span>
         </button>
         ${choices?`<ul class="project-list">${choices}</ul>`:''}
-        ${action('새 프로젝트 시작','welcome-discover',{primary:true})}
+        ${action('새 프로젝트 시작','new-blank-project',{primary:true})}
       </section>`;
   }
   function result(demo) {
@@ -128,8 +133,9 @@ export function welcomeViews({escape, icon, action}) {
         </form>
       </section>`;
   }
-  function profileView(profile,assistant={enabled:true,creditLabel:'∞ 무제한'}) {
+  function profileView(profile,assistant={enabled:true,creditLabel:'∞ 무제한'},auth={user:null}) {
     return `<div class="page-head"><div><h1>마이페이지</h1><p>작업공간에 사용할 초기 설정을 확인하고 수정할 수 있어요.</p></div><a class="btn primary" href="#setup">${profile?'초기 설정 수정':'초기 설정 시작'}</a></div>
+      <section class="card account-summary"><div><span class="tile blue">${icon('users',20)}</span><div><h2>${auth.user?escape(auth.user.name):'게스트 사용 중'}</h2><p>${auth.user?escape(auth.user.email):'로그인하면 계정 세션으로 작업공간에 접근할 수 있어요.'}</p></div></div>${auth.user?action('로그아웃','auth-logout'):'<a class="btn" href="#account">로그인</a>'}</section>
       <section class="card assistant-preferences"><div><span class="tile violet">${icon('ai',20)}</span><div><h2>AI Chat</h2><p>모든 작업 화면에서 데이터, 데이터 통합과 다음 작업을 이어서 질문할 수 있어요.</p></div></div><label class="assistant-toggle"><input id="assistant-enabled" type="checkbox" ${assistant.enabled?'checked':''}><span>오른쪽 아래 챗 버튼 표시</span></label><div class="assistant-credit"><span>AI 코인</span><strong>${escape(assistant.creditLabel)}</strong><small>테스트 기간에는 사용량과 관계없이 차감되지 않습니다.</small></div></section>
       ${profile?`<div class="card welcome-profile"><dl class="welcome-summary">${summary(profile).map(([label,value])=>`<div><dt>${label}</dt><dd>${escape(value||'미설정')}</dd></div>`).join('')}</dl></div>`:''}`;
   }

@@ -46,11 +46,11 @@
 .project-featured-copy em{font-size:.76rem;font-style:normal;font-weight:450;color:#667c8f;line-height:1.45}
 .project-open{display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:.78rem;font-weight:800;color:#1a6197}
 .project-list{display:grid;gap:8px;margin:0 0 18px;padding:0;list-style:none}
-.project-choice{width:100%;padding:12px;text-align:left;color:#274461;background:#fff;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.project-choice{width:100%;display:grid;gap:4px;padding:12px;text-align:left;text-decoration:none;color:#274461;background:#fff;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.project-choice small{color:#6b7f93;font-size:.78rem}
 .project-choice:hover{background:#edf5fe}
 .welcome-account{max-width:480px}
-.welcome-account-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.welcome-account-actions .btn{justify-content:center}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px;margin-bottom:18px;border-radius:10px;background:#edf3f9}.auth-tabs button{border:0;border-radius:8px;padding:10px;background:transparent;color:#5a6f86;font-weight:760}.auth-tabs button[aria-pressed=true]{background:#fff;color:#174f84;box-shadow:0 2px 8px #173a5c18}.auth-form label{display:grid;gap:7px;font-weight:730}.auth-form .btn{justify-content:center;margin-top:2px}.auth-form .form-error:empty{display:none}
 .setup-card progress{width:100%;height:10px;accent-color:#185b9f;margin:8px 0 22px}
 .setup-card>p{color:#526883;margin:9px 0 22px;line-height:1.55}
 .welcome-form fieldset{padding:0;margin:0;min-width:0;border:0}

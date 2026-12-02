@@ -10,13 +10,13 @@ import {createSyncManager} from './storage/sync-manager.js';
 import {collectWorkspaceRecords,prepareRestore,restoreWorkspaceRecords} from './storage/workspace-records.js';
 import {storageSummary,cloudFilesView,pickDriveFile} from './storage/storage-view.js';
 import {normalizedFileName,tabularDriveTypes,hashBytes} from './storage/storage-provider.js';
-import {policyModules, defaultVariables, calculatePolicy, readiness, parsePolicyRequest} from './simulation.js';
+import {policyModules, defaultVariables, calculatePolicy, readiness, parsePolicyRequest,policyTargetEvidence} from './simulation.js';
 import {createPolicyDocx,createWorkspaceDocx} from './core/docx.js';
 import {projectMenu,projectModules,resolveSection} from './workspace/module-registry.js';
 import {projectTemplates,recommendTemplate} from './workspace/project-templates.js';
 import {blankBudget,sampleBudget,evaluateBudget} from './projects/budget.js';
 import {budgetView,updateBudget,workCard,workTable} from './projects/budget-views.js';
-import {analysisSections,analysisView,analyzeRows,compatibleAnalyses} from './projects/analysis.js';
+import {analysisSections,analysisView,compatibleAnalyses} from './projects/analysis.js';
 import {specialistDemoSources} from './samples/specialist-data.js';
 import {migrateLegacyWorkspace} from './core/migration.js';
 import {parseRoute, workspaceRoute, projectRoute} from './core/router.js';
@@ -24,6 +24,9 @@ import {addProfile, addProject, createProfile, createProject, projectsFor, updat
 import {createSampleWorkspaceInstance, syncSampleProjects} from './samples/daegu-profile.js';
 import {profileRows} from './analysis/profiling.js';
 import {openTabularDialog,supportsAnalysis} from './analysis/tabular-view.js';
+import {buildDataset,canUseInline,datasetColumns,datasetRange,datasetRowCount,legacyPreview,usesReference} from './analysis/dataset-model.js';
+import {createDatasetAccess,runTabularTask} from './analysis/dataset-access.js';
+import {queryWithClaude} from './analysis/dataset-query.js';
 import {applyCreditUsage, createCreditWallet, creditLabel} from './core/credits.js';
 const nav = {
   'workspace-home':['워크스페이스 홈','home'], 'project-overview':['프로젝트 개요','layers'], 'workspace-missing':['워크스페이스 오류','search'],
@@ -77,6 +80,7 @@ const projectHref=section=>'#'+projectRoute(activeProfile().id,activeProject().i
 const readBudget=()=>storage.readProject(activeProject().id,'budget-model',activeProject().templateId==='sample-budget-simulation'&&activeProfile().type==='sample'?sampleBudget():blankBudget());
 const analysisRecord=()=>storage.readProject(activeProject().id,'analysis-results',{})[projectSection];
 let analysisDraft=null;
+let specialistJob=null;
 const canOpen=profile=>profile&&(!profile.ownerScope?.startsWith('account:')||profile.ownerScope==='account:'+auth.user?.id);
 function persistWorkspace(next=state.workspace) {
   state.workspace=next;
@@ -103,11 +107,43 @@ const sources = () => [...state.sources,...(activeProfile()?.type==='sample'?[..
 const activePlan = () => ['geography','simulation','ai'].includes(state.page)?state.planContext:null;
 const scopedSources = () => activePlan()?sources().filter(source=>activePlan().ids.includes(source.id)):
   activeProject()?sources().filter(source=>activeProject().sourceIds.includes(source.id)):sources();
+const indexedHead=key=>cloudSync?.view().heads.find(item=>item.key===key);
+const dataAccess=(items=scopedSources())=>createDatasetAccess({sources:items,storage,profileId:state.activeProfileId,
+  accountId:auth.user?.id,getHead:indexedHead});
+const geoCache=new WeakMap();
+let geoJob=null;
+const geoSources=()=>scopedSources().flatMap(source=>{
+  if(legacyPreview(source)||source.dataset?.kind==='sample') return [];
+  if(!usesReference(source)) return [source];
+  const geoSummary=!staleDataset(source)&&geoCache.get(source);
+  return geoSummary?[{...source,geoSummary}]:[];
+});
+const pendingGeoSources=()=>scopedSources().filter(source=>usesReference(source)&&!geoCache.has(source)&&!staleDataset(source));
+async function prepareGeography(button) {
+  if(geoJob) {geoJob.abort();return;}
+  const items=pendingGeoSources(),access=dataAccess(sources()),controller=new AbortController();
+  if(!items.length) return;
+  geoJob=controller;
+  button.textContent='집계 취소';
+  try {
+    for(const source of items) {
+      const left=await access.descriptor(source.id);
+      const result=await runTabularTask({task:'districts',left,settings:{},options:{
+        mapping:source.mapping,aggregation:source.aggregation,indicator:source.indicator
+      }},{signal:controller.signal});
+      if(!controller.signal.aborted) geoCache.set(source,result);
+    }
+  } catch(error) {if(!controller.signal.aborted) toast(error.message);}
+  finally {
+    if(geoJob===controller) geoJob=null;
+    if(button.isConnected) render();
+  }
+}
 const customTopic = source => ({label:source.indicator.label,unit:source.indicator.unit,action:source.indicator.label+' 개선 모의',description:'등록 자료에서 설정한 수치 지표입니다.',color:'#219D92'});
 const topicOptions = () => state.input==='sample'?topics:{...topics,...Object.fromEntries(scopedSources().filter(source=>source.indicator).map(source=>['custom-'+source.id,customTopic(source)]))};
 const topicInfo = () => topicOptions()[state.topic]??topics.aging;
 const rows = () => {
-  const available=scopedSources();
+  const available=geoSources();
   const result=dataset(available,state.input,available.find(source=>source.indicator&&state.topic==='custom-'+source.id));
   if (state.input!=='sample'||!activeProject()) return result;
   const ids=new Set(available.filter(source=>source.sample).map(source=>source.id));
@@ -166,6 +202,13 @@ function renderFloatingAssistant() {
   const messages=assistantMessages(),walletLabel=creditLabel(state.assistant.wallet);
   host.innerHTML=`${state.assistant.open?`<aside class="floating-chat" aria-label="AI Chat"><header><div><span class="floating-chat-mark">${icon('ai',21)}</span><div><strong>AI Chat</strong><small>${escape(activeProject()?.title||activeProfile().workspaceName)}</small></div></div><button type="button" data-action="assistant-close" aria-label="AI Chat 닫기">×</button></header><div class="floating-chat-credit"><span>AI 코인</span><strong>${escape(walletLabel)}</strong></div><div class="floating-chat-messages" aria-live="polite">${messages.length?messages.map(message=>`<article class="${message.role}"><span>${message.role==='user'?'나':'AI'}</span><p>${escape(message.text)}</p></article>`).join(''):`<div class="floating-chat-empty">${icon('ai',24)}<strong>무엇을 도와드릴까요?</strong><p>데이터 현황, 통합 방법이나 다음 작업을 물어보세요.</p></div>`}${state.assistant.busy?'<article class="assistant"><span>AI</span><p class="chat-thinking">답변을 준비하고 있어요…</p></article>':''}</div><form id="floating-assistant-form"><textarea name="question" rows="2" maxlength="1000" required placeholder="데이터나 작업에 대해 질문하세요" ${state.assistant.busy?'disabled':''}></textarea><button type="submit" aria-label="질문 보내기" ${state.assistant.busy?'disabled':''}>${icon('chevron',18)}</button></form><footer>AI는 실수할 수 있어요. 중요한 결과는 데이터로 검증하세요.</footer></aside>`:''}<button type="button" class="floating-chat-button" data-action="assistant-open" aria-label="AI Chat 열기" aria-expanded="${state.assistant.open}">${icon('ai',27)}<span class="floating-chat-status"></span></button>`;
   const list=host.querySelector('.floating-chat-messages');
+  const form=host.querySelector('#floating-assistant-form');
+  if(form&&activeProject()&&state.config.claudeReady&&scopedSources().some(source=>!legacyPreview(source))) {
+    const button=document.createElement('button');
+    button.type='submit';button.name='mode';button.value='dataset';button.className='btn';
+    button.textContent='데이터 집계';button.disabled=state.assistant.busy;
+    form.append(button);
+  }
   if (list) {
     for (const [index,message] of messages.entries()) {
       if (message.proposal?.type!=='add-workflow-step'||message.applied||!activeProject()) continue;
@@ -181,14 +224,24 @@ function renderFloatingAssistant() {
     list.scrollTop=list.scrollHeight;
   }
 }
-async function sendAssistantQuestion(question) {
+async function sendAssistantQuestion(question,datasetQuery=false) {
   const scope=assistantScope(), previous=assistantMessages(scope),userMessage={role:'user',text:question,at:new Date().toISOString()};
   const fallback=localAssistantReply(question);
   persistAssistantMessages([...previous,userMessage]);state.assistant.busy=true;renderFloatingAssistant();
-  let answer,usage={},proposal;
-  if (state.config.claudeReady) {
+  let answer,usage={},proposal,datasetResult;
+  if(datasetQuery) {
     try {
-      const context={profile:activeProfile(),project:activeProject(),page:nav[state.page]?.[0]||state.page,sources:scopedSources().slice(0,8).map(source=>({name:source.name,provider:source.provider,rows:source.rows.length,columns:columns(source.rows).map(item=>item.key).slice(0,30)})),history:previous.slice(-8).map(({role,text})=>({role,text}))};
+      const linked=scopedSources().filter(source=>!legacyPreview(source)),project=activeProject()?.id,accountStorage=storage;
+      const stillAllowed=()=>project&&project===activeProject()?.id&&storage===accountStorage&&assistantScope()===scope&&
+        linked.every(source=>scopedSources().some(current=>current.id===source.id&&current.version===source.version));
+      datasetResult=await queryWithClaude(question,linked,dataAccess(sources()),{stillAllowed,onUsage:report=>{
+        for(const key of ['input_tokens','output_tokens']) usage[key]=(usage[key]||0)+(Number(report?.[key])||0);
+      }});
+      answer=datasetResult.answer;
+    } catch(error) {answer=error.message;}
+  } else if (state.config.claudeReady) {
+    try {
+      const context={profile:activeProfile(),project:activeProject(),page:nav[state.page]?.[0]||state.page,sources:scopedSources().filter(source=>!legacyPreview(source)).slice(0,8).map(source=>({name:source.name,provider:source.provider,rows:datasetRowCount(source),range:datasetRange(source),columns:datasetColumns(source).slice(0,30)})),history:previous.slice(-8).map(({role,text})=>({role,text}))};
       context.page=projectModules[projectSection]?.label||context.page;
       if (context.project) {
         context.allowedActions=['add-workflow-step'];
@@ -209,7 +262,8 @@ async function sendAssistantQuestion(question) {
     } catch {answer='AI 연결이 지연되어 로컬 데이터 안내로 답변합니다.\n\n'+fallback;}
   } else answer=fallback;
   state.assistant.wallet=applyCreditUsage(state.assistant.wallet,usage);write('assistant-wallet',state.assistant.wallet);
-  persistAssistantMessages([...assistantMessages(scope),{role:'assistant',text:answer,at:new Date().toISOString(),usage,proposal}],scope);state.assistant.busy=false;renderFloatingAssistant();
+  persistAssistantMessages([...assistantMessages(scope),{role:'assistant',text:answer,at:new Date().toISOString(),usage,proposal,
+    ...(datasetResult?{calculated:datasetResult.calculated,provenance:datasetResult.provenance}:{})}],scope);state.assistant.busy=false;renderFloatingAssistant();
 }
 
 function selectInput(input) {
@@ -233,6 +287,8 @@ async function loadProfileSources(profileId) {
   } catch { if (nonce===sourceScopeNonce) state.sources=[]; }
 }
 function syncRoute() {
+  specialistJob?.abort();
+  geoJob?.abort();
   const parsed=parseRoute(location.hash);
   projectSection=null;
   analysisDraft=null;
@@ -467,12 +523,12 @@ function sourceTable(list,compact=false) {
   if (!list.length) return empty('조건에 맞는 데이터가 없습니다.');
   return `<div class="table-wrap"><table><thead><tr><th>데이터명</th><th>제공 기관</th><th>분야</th><th>행 수</th><th>매핑 상태</th>${compact?'':'<th>관리</th>'}</tr></thead><tbody>${list.map(source=>{
     const count=Object.values(sourceMapping(source)).filter(Boolean).length;
-    return `<tr><td><button type="button" class="text-button source-button" data-source="${source.id}">${escape(source.name)}</button><div>${badge(source.type,'blue')} ${escape(sourceStorageLabel(source))}</div></td><td>${escape(source.provider)}</td><td>${escape(source.category)}</td><td>${source.rows.length.toLocaleString('ko-KR')}</td><td>${badge(count?'매핑 '+count+'개':'확인 필요',count?'teal':'orange')}</td>${compact?'':`<td><button type="button" class="text-button" data-source="${source.id}">상세 보기</button></td>`}</tr>`;
+    return `<tr><td><button type="button" class="text-button source-button" data-source="${escape(source.id)}">${escape(source.name)}</button><div>${badge(source.type,'blue')} ${escape(source.dataset||legacyPreview(source)?datasetRange(source):sourceStorageLabel(source))}${staleDataset(source)?badge('갱신 필요','orange'):''}</div></td><td>${escape(source.provider)}</td><td>${escape(source.category)}</td><td>${datasetRowCount(source).toLocaleString('ko-KR')}</td><td>${badge(count?'매핑 '+count+'개':'확인 필요',count?'teal':'orange')}</td>${compact?'':`<td><button type="button" class="text-button" data-source="${escape(source.id)}">상세 보기</button></td>`}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
 function filteredSources() {
   return scopedSources().filter(source=>{
-    const matches = state.filter==='all' || (state.filter==='api'&&source.type==='API') || (state.filter==='file'&&fileSourceTypes.includes(source.type)) || (state.filter==='manual'&&source.type==='직접 입력');
+    const matches = state.filter==='all' || (state.filter==='api'&&source.type==='API') || (state.filter==='file'&&fileSourceTypes.includes(source.type)) || (state.filter==='manual'&&source.type==='직접 입력')||(state.filter==='dataset'&&source.dataset);
     return matches&&[source.name,source.provider,source.category].some(value=>value.toLowerCase().includes(state.search.toLowerCase()));
   });
 }
@@ -495,11 +551,52 @@ function dataHub() {
     ['파일 데이터',visible.filter(source=>fileSourceTypes.includes(source.type)).length,'report','violet'],
     ['직접 입력',visible.filter(source=>source.type==='직접 입력').length,'layers','orange']
   ].map(([label,count,glyph,tone])=>`<article class="card stat"><div class="stat-top"><span>${label}</span><div class="tile ${tone}">${icon(glyph,20)}</div></div><strong>${count}<small>개</small></strong></article>`).join('')}</div>
-  ${section('등록 데이터',`<div class="data-controls"><div class="tabs">${[['all','전체'],['api','API'],['file','파일'],['manual','직접 입력']].map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${state.filter===key}">${label}</button>`).join('')}</div>
+  ${section('등록 데이터',`<div class="data-controls"><div class="tabs">${[['all','전체'],['api','API'],['file','파일'],['dataset','데이터셋'],['manual','직접 입력']].map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${state.filter===key}">${label}</button>`).join('')}</div>
   <label class="search">${icon('search',17)}<input type="search" id="search" placeholder="데이터명, 제공 기관, 분야 검색" value="${escape(state.search)}" aria-label="데이터 검색"></label></div>
   <div id="source-list">${sourceTable(filteredSources())}</div>`,`<span class="muted" id="visible-count">${filteredSources().length}건</span>`)}`;
 }
+function staleDataset(source,visited=new Set()) {
+  if(legacyPreview(source)) return true;
+  if(visited.has(source.id)||visited.size>=6) return true;
+  const next=new Set([...visited,source.id]),meta=source.dataset;
+  return [source.cloudRef,meta?.originalRef,meta?.processingDefinition?.rightRef,meta?.materializedRef].some(ref=>{
+    if(ref?.kind==='dataset') {
+      const dependency=sources().find(item=>item.id===ref.id);
+      return !dependency||(dependency.version||1)!==ref.version||staleDataset(dependency,next);
+    }
+    const head=ref?.key&&indexedHead(ref.key);
+    return head&&(head.deleted||head.sha256!==ref.sha256);
+  });
+}
+function needsRefresh(result,linked=scopedSources()) {
+  return Boolean(result?.provenance?.some(ref=>{
+    const current=linked.find(source=>source.id===ref.id);
+    return !current||(current.version||1)!==(ref.version||1)||staleDataset(current);
+  }));
+}
+
+function datasetDetail(source) {
+  const meta=source.dataset,history=meta.lineage,definition=meta.processingDefinition;
+  const selected=meta.schema,shown=(meta.previewRows.length?meta.previewRows:source.rows).slice(0,8);
+  const refName=ref=>escape(ref?.name||ref?.id||'—');
+  const head=source.cloudRef&&indexedHead(source.cloudRef.key);
+  return heading(escape(source.name),'데이터 관리센터 / 데이터셋',action('목록','go-data')+action('원본·데이터셋 다시 열기','reopen-dataset')+action('삭제','delete-source'))+
+    workCard('분석 범위 및 계보',`<dl class="details"><dt>범위</dt><dd>${escape(datasetRange(source))}</dd><dt>결과 행</dt><dd>${fmt(meta.rowCount)}행</dd>
+      <dt>원본 분석 범위</dt><dd>${fmt(history.rootRows)}행</dd><dt>조건 적용 결과</dt><dd>${fmt(history.matchedRows)}행</dd>
+      <dt>제외</dt><dd>필터 ${fmt(history.filteredRows||0)}행 · 결합·정리 ${fmt(history.excludedRows||0)}행</dd>
+      <dt>원본 → 데이터셋</dt><dd>${refName(meta.originalRef)}${definition.rightRef?' + '+refName(definition.rightRef):''} → ${escape(source.name)}</dd>
+      <dt>원본 버전</dt><dd>${escape(meta.originalVersion||meta.originalRef?.version||'—')}</dd><dt>처리 시점</dt><dd>${escape(history.at)}</dd>
+      <dt>처리 조건</dt><dd><pre class="storage-preview">${escape(JSON.stringify(definition.options,null,2))}</pre></dd></dl>
+      ${staleDataset(source)?'<p class="form-error">연결한 원본이 변경되었습니다. 최신 원본에서 새 데이터셋을 만들어 주세요.</p>':''}
+      ${head&&!head.deleted?`<button class="btn" data-storage-action="analyze-file" data-cloud-key="${escape(head.key)}">최신 Drive 원본 분석</button>`:''}
+      ${activeProject()?action('이 프로젝트에서 연결 해제','unlink-project-source'):''}`)+
+    workCard('데이터 미리보기 · '+shown.length+'행',workTable(selected.map(escape),shown.map(row=>selected.map(name=>escape(row[name])))))+
+    workCard('지도·정책 지역 지표 매핑',`<form id="source-mapping" class="form work-form"><div class="form-grid">${Object.entries(fieldLabels).map(([field,label])=>`<label>${label}<select name="field-${field}"><option value="">선택</option>${selected.map(key=>`<option ${sourceMapping(source)[field]===key?'selected':''}>${escape(key)}</option>`).join('')}</select></label>`).join('')}
+      <label>중복 지역·기준일 처리<select name="aggregation">${[['strict','같은 값 확인'],['sum','합계'],['average','평균']].map(([key,label])=>`<option value="${key}" ${source.aggregation===key?'selected':''}>${label}</option>`).join('')}</select></label></div><button class="btn">매핑 저장</button></form>`);
+}
+
 function sourceDetail(source) {
+  if(source.dataset) return datasetDetail(source);
   const cols=columns(source.rows);
   const mapping=sourceMapping(source);
   const mapped=Object.entries(mapping).filter(([,key])=>key);
@@ -520,6 +617,7 @@ function sourceDetail(source) {
     <p class="note">지역명·지역코드 또는 좌표로 행을 구분합니다. 지역별 수치가 여러 개라면 기준일 열이나 집계 방식을 지정하세요.</p>
     <div class="form-actions"><button class="btn primary">매핑 저장</button></div></form>`);
   return `${heading(escape(source.name),'데이터 관리센터 / 데이터 분석 결과',action('목록','go-data')+action(analysis&&!reference?'등록된 결과 다운로드':'원본 데이터 다운로드','download-source',{icon:'download'})+(source.type==='API'?action('API 데이터 갱신','refresh-api-source'):'')+(source.sample?'':action('삭제','delete-source')))}
+    ${legacyPreview(source)?workCard('이전 미리보기 등록본',`<p>${fmt(source.rows.length)}행이 저장됐습니다. 전체 범위 분석에 사용하려면 원본으로 데이터셋을 새로 등록하세요.</p>${action('원본 다시 선택','tabular-analysis')}`):''}
     ${workCard('저장 위치 및 원본 정보',info+(changed?'<p class="form-error">Drive 원본이 변경되었거나 삭제되었습니다. 최신 원본으로 다시 분석해 주세요.</p>':'')+(head&&!head.deleted&&analysis?`<button class="btn" data-storage-action="analyze-file" data-cloud-key="${escape(head.key)}">원본 다시 분석</button>`:'')+(activeProject()&&!source.sample?action('이 프로젝트에서 연결 해제','unlink-project-source'):''))}
     ${analysis?workCard('분석 출처',`<dl class="details"><dt>원본과 버전</dt><dd>${escape(analysis.original.name)} · ${escape(analysis.original.version)}</dd><dt>시트 및 범위</dt><dd>${escape(analysis.settings.sheet||'—')} · ${escape(analysis.settings.range||'전체')}</dd><dt>분석 열</dt><dd>${escape(analysis.columns.join(', '))}</dd><dt>필터</dt><dd>${escape(analysis.options.filter.column?[analysis.options.filter.column,analysis.options.filter.operator,analysis.options.filter.value].join(' '):'전체')}</dd><dt>등록 범위</dt><dd>${fmt(analysis.matched)}개 결과 중 ${fmt(analysis.page)}페이지</dd><dt>집계</dt><dd>${escape(analysis.options.group||'전체')} · ${escape(analysis.options.value||'행 수')}${analysis.numeric?' · 합계 '+fmt(analysis.sum):''}</dd><dt>분석 시간</dt><dd>${escape(analysis.at)}</dd></dl>`):''}
     ${Array.isArray(analysis?.groups)&&analysis.groups.length?workCard('저장된 그룹 집계',workTable(['그룹','행','합계','평균'],
@@ -528,7 +626,7 @@ function sourceDetail(source) {
     ${section('데이터 식별 결과',`<dl class="details"><dt>데이터 분류</dt><dd>${escape(source.category)}</dd><dt>대상 범위</dt><dd>${source.sample?'대구광역시 남구':'등록 자료의 지역과 지점'}</dd><dt>제공 기관</dt><dd>${escape(source.provider)}</dd><dt>형식</dt><dd>${escape(source.type)}</dd><dt>데이터 행 수</dt><dd>${source.rows.length}개</dd><dt>매핑 열</dt><dd>${mapped.length} / ${cols.length}개</dd><dt>식별된 지역·지점</dt><dd>${diagnostics.rows.length}개</dd><dt>지역을 식별하지 못한 행</dt><dd>${diagnostics.unnamed}개</dd><dt>유효하지 않은 수치</dt><dd>${diagnostics.invalid}개</dd><dt>집계에서 제외된 중복 지표</dt><dd>${diagnostics.conflicts}개</dd></dl>`,source.sample?badge('시연용 샘플'):badge('등록 데이터','blue'))}
     ${section('데이터 항목 매핑',`<div class="table-wrap"><table><thead><tr><th>원본 항목</th><th>표준 항목</th><th>상태</th></tr></thead><tbody>${cols.map(column=>`<tr><td>${escape(column.key)}</td><td>${escape(mapped.filter(([,key])=>key===column.key).map(([field])=>fieldLabels[field]).join(', ')||'—')}</td><td>${mapped.some(([,key])=>key===column.key)?badge('매핑 완료'):badge('확인 필요','orange')}</td></tr>`).join('')}</tbody></table></div>`)}
     </div>${section('범용 데이터 프로파일',`<div class="stats compact-stats"><div><span>행</span><strong>${fmt(generic.rowCount)}</strong></div><div><span>열</span><strong>${fmt(generic.columnCount)}</strong></div><div><span>결측값</span><strong>${fmt(generic.missing)}</strong></div><div><span>중복 행</span><strong>${fmt(generic.duplicates)}</strong></div></div><div class="table-wrap"><table><thead><tr><th>열</th><th>유형</th><th>고유값</th><th>결측</th><th>범위/평균</th></tr></thead><tbody>${generic.columns.map(column=>`<tr><td>${escape(column.name)}</td><td>${escape(column.type)}</td><td>${fmt(column.unique)}</td><td>${fmt(column.missing)}</td><td>${column.type==='number'?`${fmt(column.min)} ~ ${fmt(column.max)} / 평균 ${fmt(Math.round(column.average*100)/100)}`:'—'}</td></tr>`).join('')}</tbody></table></div>`)}<div class="notice">${icon('layers',19)} 범용 프로파일과 행정 특화 매핑을 분리해 제공합니다. 분석 전에 식별 열, 기준일과 숫자 단위를 확인해 주세요.</div>${manual}
-    <div class="dashboard-bottom">${section('데이터 미리보기',`<div class="table-wrap"><table><thead><tr>${cols.map(column=>`<th>${escape(column.key)}</th>`).join('')}</tr></thead><tbody>${source.rows.slice(0,8).map(row=>`<tr>${cols.map(column=>`<td>${escape(typeof row[column.key]==='object'?JSON.stringify(row[column.key]):row[column.key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,action('지역 현황 분석','analyze-source',{icon:'map'}))}</div>`;
+    <div class="dashboard-bottom">${section('데이터 미리보기',`<div class="table-wrap"><table><thead><tr>${cols.map(column=>`<th>${escape(column.key)}</th>`).join('')}</tr></thead><tbody>${source.rows.slice(0,8).map(row=>`<tr>${cols.map(column=>`<td>${escape(typeof row[column.key]==='object'?JSON.stringify(row[column.key]):row[column.key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,legacyPreview(source)?'':action('지역 현황 분석','analyze-source',{icon:'map'}))}</div>`;
 }
 
 function districtOptions() {
@@ -548,7 +646,11 @@ function simulationStudio() {
     ${projectContext()}<section class="card simulation-start"><div class="tile blue">${icon('sim',25)}</div><span>새로운 정책 시뮬레이션</span><h2>어떤 정책을 실험하고 싶으신가요?</h2><p>자연어로 정책 대상, 지역, 목표와 예산을 입력하세요. AI는 수치를 생성하지 않고 분석 계획과 계산 모듈을 구성합니다.</p>
     <form id="simulation-start" class="form"><textarea name="request" rows="5" maxlength="1500" required placeholder="예: 대구광역시 남구의 고령층 복지서비스 사각지역을 분석하고 3억 원의 예산으로 복지시설을 효율적으로 확충하고 싶습니다.">${escape(studio.request)}</textarea>
     <div class="simulation-start-options"><button type="submit" name="startMode" value="new" class="btn primary">${icon('plus',17)} 새로운 정책 설계</button><button type="submit" name="startMode" value="current" class="btn">현재 시행 중인 정책 개선</button><button type="submit" name="startMode" value="compare" class="btn">여러 정책 대안 비교</button></div></form></section>`;
-  const module=policyModules[studio.type],result=studio.result,ready=readiness(studio.type,scopedSources());
+  const module=policyModules[studio.type],result=studio.result,ready=readiness(studio.type,geoSources());
+  const welfare=studio.type==='welfare'&&activeProject()?storage.readProject(activeProject().id,'analysis-results',{}).welfare:null;
+  const candidates=welfare&&!needsRefresh(welfare.result)?welfare.result.rows.slice(0,200).map((_,index)=>policyTargetEvidence(welfare,index)).filter(Boolean):[];
+  const target=studio.targetEvidence;
+  const evidence=candidates.length?`<label>대상 인구 근거<select name="targetEvidence"><option value="">직접 입력 가정</option>${candidates.map(item=>`<option value="${item.index}" ${target?.at===item.at&&target.index===item.index?'selected':''}>${escape(item.region)} · ${fmt(item.value)}명</option>`).join('')}</select></label>`:'';
   const variables=module.fields.map(([key,label,unit,min,max])=>`<label><span>${label}<small>${unit}</small></span><input type="number" name="${key}" min="${min}" max="${max}" step="1" value="${escape(studio.variables[key])}" required><input type="range" data-sync="${key}" min="${min}" max="${max}" step="${Math.max(1,Math.round((max-min)/100))}" value="${escape(studio.variables[key])}"></label>`).join('');
   const kpis=result?[
     ['총 가용 예산',fmt(studio.variables.budget)+'원','입력값'],['총 예상 사업비',fmt(result.total)+'원','설치비 + 운영비'],[module.unitLabel,fmt(studio.variables.units), '사용자 조건'],
@@ -558,8 +660,9 @@ function simulationStudio() {
   const saved=studio.scenarios??[];
   return `<div class="studio-header"><div><span>${escape(activeProject()?.title||activeProfile()?.workspaceName||'정책 프로젝트')}</span><h1>Policy Simulation Studio</h1><p>${escape(studio.scenarioName)} · ${escape(module.title)}</p></div><div><span>${badge(result?(result.feasible?'분석 완료':'예산 초과'):ready.status,result?.feasible===false?'orange':'teal')}</span><small>마지막 분석 ${result?new Date(result.calculatedAt).toLocaleString('ko-KR'):'—'}</small><button class="btn" data-action="studio-new">새 정책 설계</button><button class="btn" data-action="studio-save">시나리오 저장</button><button class="btn primary" data-action="studio-docx">${icon('report',17)} Word 보고서</button></div></div>
     ${result?`<div class="studio-kpis">${kpis.map(([label,value,help],i)=>`<button type="button" class="card" data-kpi="${i}"><span>${label}</span><strong>${value}</strong><small>${help}</small></button>`).join('')}</div>`:`<div class="notice">${icon('database',18)} 변수를 검토한 후 시뮬레이션을 실행하세요. 현재 데이터 준비 상태: <strong>${ready.status}</strong></div>`}
+    ${target?`<p class="notice">대상 인구 근거 · ${escape(target.region)} ${fmt(target.value)}명 · ${escape(target.at)}${welfare?.at!==target.at||needsRefresh({provenance:target.provenance})?' · 갱신 필요':''}</p>`:''}
     <div class="simulation-studio ${studio.leftOpen?'':'left-closed'} ${studio.rightOpen?'':'right-closed'}">
-      <aside class="card studio-panel studio-left"><div class="card-head"><h2>정책 변수 설정</h2><button class="text-button" data-action="studio-left">${studio.leftOpen?'접기':'펼치기'}</button></div>${studio.leftOpen?`<form id="studio-variables" class="form"><label>정책 유형<select name="policyType">${Object.entries(policyModules).map(([id,item])=>`<option value="${id}" ${id===studio.type?'selected':''}>${item.label}</option>`).join('')}</select></label><label>시나리오명<input name="scenarioName" maxlength="80" value="${escape(studio.scenarioName)}"></label>${variables}<label>정책 적용 지역<select name="district">${districtOptions()}</select></label><div class="form-actions"><button type="button" class="btn" data-action="studio-reset">초기화</button><button class="btn primary">${icon('sim',17)} 시뮬레이션 실행</button></div></form>`:''}</aside>
+      <aside class="card studio-panel studio-left"><div class="card-head"><h2>정책 변수 설정</h2><button class="text-button" data-action="studio-left">${studio.leftOpen?'접기':'펼치기'}</button></div>${studio.leftOpen?`<form id="studio-variables" class="form"><label>정책 유형<select name="policyType">${Object.entries(policyModules).map(([id,item])=>`<option value="${id}" ${id===studio.type?'selected':''}>${item.label}</option>`).join('')}</select></label><label>시나리오명<input name="scenarioName" maxlength="80" value="${escape(studio.scenarioName)}"></label>${variables}${evidence}<label>정책 적용 지역<select name="district">${districtOptions()}</select></label><div class="form-actions"><button type="button" class="btn" data-action="studio-reset">초기화</button><button class="btn primary">${icon('sim',17)} 시뮬레이션 실행</button></div></form>`:''}</aside>
       <section class="card studio-map"><div class="card-head"><h2>정책 공간분석</h2><div class="tabs"><button type="button" aria-pressed="true">시행 전</button><button type="button" aria-pressed="${Boolean(result)}">시행 후 예상</button></div></div><div id="simulation-map" class="map"></div><div class="studio-map-note"><span>기존 자료 ${scopedSources().length}개</span><span>신규 후보지 0개 · 위치 데이터 추가 필요</span><span>서비스 반경 ${fmt(studio.variables.radius)}m · 직선거리 가정</span></div></section>
       <aside class="card studio-panel studio-right"><div class="card-head"><h2>AI 정책 분석관</h2><button class="text-button" data-action="studio-right">${studio.rightOpen?'접기':'펼치기'}</button></div>${studio.rightOpen?`<div class="studio-analysis">${result?`<h3>분석 요약</h3><p>${result.feasible?'설정한 예산 범위에서 실행 가능한 시나리오입니다.':'총사업비가 가용 예산을 초과합니다. 시설 수, 단가 또는 기간을 조정해야 합니다.'}</p><dl class="details"><dt>기대효과</dt><dd>${module.beneficiaryLabel} ${fmt(result.beneficiaries)} · 접근률 ${result.change.toFixed(1)}%p 증가 예상</dd><dt>비용 대비</dt><dd>${result.perBeneficiary==null?'산출 불가':fmt(result.perBeneficiary)+'원/수혜 단위'}</dd><dt>분석 방법</dt><dd>${result.method}</dd><dt>불확실성</dt><dd>시설 후보지와 도로망 접근성 자료가 없어 직선거리 및 사용자 입력값을 적용</dd></dl>`:`<p>시뮬레이션 실행 후 예상 효과, 비용, 제약조건과 불확실성을 표시합니다.</p>`}<h3>데이터 준비도</h3><ul>${ready.required.map(([label,ok])=>`<li>${ok?'✓':'△'} ${label}</li>`).join('')}</ul>${ready.limited?'<p class="note">이 분야의 공식 실적 데이터가 없어 제한적 분석만 가능합니다.</p>':''}<a class="btn" href="#data">데이터 추가</a><h3>결과에 질문하기</h3>${studio.aiAnswer?`<div class="studio-ai-answer">${escape(studio.aiAnswer)}</div>`:''}<form id="studio-ai"><textarea name="question" rows="3" maxlength="1000" placeholder="왜 이 결과가 나왔나요?">${escape(studio.aiQuestion||'')}</textarea><button class="btn" ${studio.aiBusy||!result?'disabled':''}>${studio.aiBusy?'분석 중…':'AI에 질문'}</button></form></div>`:''}</aside>
     </div>
@@ -606,7 +709,7 @@ function aiWorkspace() {
 function discoveryPage() {
   const view=state.discovery;
   const sample=activeProfile()?.type==='sample';
-  const selected=sources().filter(source=>view.ids.has(source.id));
+  const selected=sources().filter(source=>view.ids.has(source.id)&&!legacyPreview(source));
   const options=(items,label)=>items.length?`<fieldset class="discovery-options"><legend>${label}</legend>${items.map(source=>`
     <label><input type="checkbox" name="data-source" value="${escape(source.id)}" ${view.ids.has(source.id)?'checked':''} ${view.busy?'disabled':''}>
     <span>${escape(source.name)}<small>${escape(source.type)} · ${fmt(source.rows.length)}행</small></span></label>`).join('')}</fieldset>`:'';
@@ -656,7 +759,7 @@ async function discover() {
   const view=state.discovery;
   if (view.busy) return;
   const question=view.mode==='problem'?view.question.trim():'';
-  const chosen=sources().filter(source=>view.ids.has(source.id));
+  const chosen=sources().filter(source=>view.ids.has(source.id)&&!legacyPreview(source));
   view.error=view.mode==='problem'&&!question?'해결하고 싶은 상황을 입력해 주세요.':
     view.mode==='data'&&!chosen.length?'추천에 사용할 자료를 선택해 주세요.':'';
   if (view.error) {render();return;}
@@ -726,7 +829,7 @@ function investigatePair(plan, picked) {
 function pairEvidence(picked,pair) {
   if (!pair?.a||!pair.b) return null;
   const left=picked.find(source=>source.id===pair.leftId),right=picked.find(source=>source.id===pair.rightId);
-  if (!left||!right||left===right) return null;
+  if (!left||!right||left===right||!canUseInline(left)||!canUseInline(right)) return null;
   if (!columns(left.rows).some(column=>column.key===pair.a)||!columns(right.rows).some(column=>column.key===pair.b)) return null;
   return joinEvidence(left,right,pair.a,pair.b);
 }
@@ -910,15 +1013,22 @@ function workspaceHome() {
 
 function projectOverview() {
   const project=activeProject(),profile=activeProfile(),linked=sources().filter(source=>project.sourceIds.includes(source.id));
-  const tools=action('프로젝트 설정','project-settings')+action(project.favorite?'즐겨찾기 해제':'즐겨찾기','project-favorite')+action('이름 변경','project-rename');
+  const tools=action('프로젝트 설정','project-settings')+action(project.favorite?'즐겨찾기 해제':'즐겨찾기','project-favorite')+action('이름 변경','project-rename')+
+    (profile.type==='personal'?'<button type="button" class="btn" data-storage-action="export-project">프로젝트 내보내기</button>':'');
   if (isBudget()) return heading('종합 대시보드',escape(project.title),tools)+budgetView('dashboard',readBudget(),project,linked,projectHref);
   const analyses=storage.readProject(project.id,'analysis-results',{});
   const results=Object.entries(analyses).filter(([id,entry])=>entry.result&&projectMenu(project).some(m=>m.id===id));
-  const preview=results.map(([id,{result}])=>workCard(`<a href="${projectHref(id)}">${projectModules[id].label}</a>`,workTable(result.headers,result.rows.slice(0,5).map(row=>row.map(value=>escape(typeof value==='number'?fmt(value):value??'—'))))+ `<p class="note">${escape(result.note)}</p>`)).join('');
+  const widgets=storage.readProject(project.id,'dashboard',null)?.analysisWidgets;
+  const preview=results.filter(([id])=>!Array.isArray(widgets)||widgets.includes(id)).map(([id,{result}])=>workCard(`<a href="${projectHref(id)}">${projectModules[id].label}</a>`,
+    (needsRefresh(result,linked)?'<p class="form-error">원본 갱신 필요 · 저장된 결과를 표시합니다.</p>':'')+
+    (result.scope?`<p>검토 입력 ${fmt(result.scope.inputRows)}행 · 결과 ${fmt(result.rows.length)}행</p>`:'')+
+    workTable(result.headers,result.rows.slice(0,5).map(row=>row.map(value=>escape(typeof value==='number'?fmt(value):value??'—'))))+ `<p class="note">${escape(result.note)}</p>`)).join('');
+  const widgetForm=results.length?workCard('분석 위젯',`<form id="analysis-widgets" class="form work-form"><div class="work-fields">${results.map(([id])=>
+    `<label><input type="checkbox" name="widget" value="${escape(id)}" ${!Array.isArray(widgets)||widgets.includes(id)?'checked':''}>${escape(projectModules[id].label)}</label>`).join('')}</div><button class="btn">표시 위젯 저장</button></form>`):'';
   return `${heading(projectSection?'종합 대시보드':escape(project.title),escape(project.title+(project.objective?' · '+project.objective:'')),tools)}
     <section class="project-summary"><div><span>프로젝트 목표</span><strong>${escape(project.objective||'목표를 구체화해 주세요.')}</strong></div><div><span>현재 상태</span><strong>${escape(project.status==='active'?'진행 중':'계획 중')}</strong></div><div><span>연결 데이터</span><strong>${linked.length}개</strong></div><div><span>마지막 작업</span><strong>${new Date(project.updatedAt).toLocaleDateString('ko-KR')}</strong></div></section>
     <div class="workspace-grid">${section('추천 다음 작업',`<ol class="project-flow"><li><span>01</span><div><strong>${linked.length?'데이터 구조와 품질 확인':'필요 데이터 정의 및 등록'}</strong><p>${linked.length?'실제 컬럼, 결측값과 결합 가능한 키를 확인합니다.':'프로젝트 목표를 측정할 데이터와 출처를 정리합니다.'}</p></div></li><li><span>02</span><div><strong>분석 워크플로우 발전</strong><p>가설, 분석, 검증, 결과물 단계를 프로젝트에 맞게 진행합니다.</p></div></li></ol>`,action('워크플로우 열기','project-workflow',{primary:true}))}
-    ${section('연결된 데이터',linked.length?`<div class="project-source-list">${linked.map(source=>`<div><span class="tile teal">${icon('database',17)}</span><p><strong>${escape(source.name)}</strong><small>${source.sample?'시연 자료':'등록 데이터'} · v${source.version||1}</small></p></div>`).join('')}</div>`:empty('연결된 데이터가 없습니다. 데이터 보관함에서 자료를 등록하고 프로젝트에 연결하세요.'),action('데이터 보관함','project-data',{icon:'database'}))}</div>${preview}`;
+    ${section('연결된 데이터',linked.length?`<div class="project-source-list">${linked.map(source=>`<div><span class="tile teal">${icon('database',17)}</span><p><strong>${escape(source.name)}</strong><small>${source.sample?'시연 자료':'등록 데이터'} · v${source.version||1}</small></p></div>`).join('')}</div>`:empty('연결된 데이터가 없습니다. 데이터 보관함에서 자료를 등록하고 프로젝트에 연결하세요.'),action('데이터 보관함','project-data',{icon:'database'}))}</div>${widgetForm}${preview}`;
 }
 
 function workflowNodes(project) {
@@ -968,11 +1078,7 @@ function specialistView() {
   const title=projectModules[section]?.label||'예산 최적화';
   if (analysisSections.has(section)) {
     const record=analysisDraft||analysisRecord();
-    const stale=record?.result?.provenance?.some(item=>{
-      const source=linked.find(entry=>entry.id===item.id);
-      const head=source?.cloudRef&&cloudSync?.view().heads.find(entry=>entry.key===source.cloudRef.key);
-      return !source||(source.version||1)!==item.version||(head&&(head.deleted||head.sha256!==source.cloudRef.sha256));
-    });
+    const stale=needsRefresh(record?.result,linked);
     return heading(title,escape(project.title))+(stale?'<p class="notice">연결한 데이터가 변경되었습니다. 최신 자료로 다시 분석해 주세요.</p>':'')+analysisView(section,linked,record);
   }
   return heading(title,escape(project.title))+budgetView(section,readBudget(),project,linked,projectHref)+(section==='regional-impact'?workCard('배정 예산 지도','<div id="regional-budget-map" class="map"></div><p class="note">지역별 배정액은 표에서 확인하세요. 지도는 등록 좌표가 있는 사업만 표시합니다.</p>'):'');
@@ -1023,7 +1129,9 @@ function render() {
     'project-specialist':specialistView,'module-disabled':()=>heading('사용할 수 없는 프로젝트 기능','프로젝트 설정에서 사용할 기능을 선택하세요.',action('프로젝트 설정','project-settings')),
     profile:()=>welcome.profileView(canOpen(state.profile)?state.profile:null,{enabled:state.assistant.preferences.enabled,creditLabel:creditLabel(state.assistant.wallet)},auth)+workCard('저장소 및 동기화','<div data-cloud-summary="full"></div>')};
   if (!Object.hasOwn(topicOptions(),state.topic)) state.topic='aging';
-  $('#main').innerHTML=pages[state.page]();
+  const geoNotice=['geography','simulation'].includes(state.page)&&pendingGeoSources().length?
+    workCard('원본 범위 지역 지표',`<p>연결된 원본 데이터셋의 지역 지표를 전체 조건에서 계산합니다.</p>${action('연결 자료 지역 집계','dataset-geography')}`):'';
+  $('#main').innerHTML=geoNotice+pages[state.page]();
   renderStorage();
   if ($('#map')) mountMap($('#map'),rows(),state.topic,current()?.name,chooseDistrict,state.config.naverId,topicInfo(),state.input);
   if ($('#task-map')) {
@@ -1147,29 +1255,52 @@ async function storeCloudFile(name,blob,group='files',onProgress,pickedHash) {
 function openFileAnalysis(input=null) {
   const profileId=state.activeProfileId,projectId=activeProject()?.id,account=auth.user?.id,scope=storage;
   const contextValid=()=>storage===scope&&auth.user?.id===account&&state.activeProfileId===profileId&&activeProject()?.id===projectId;
-  openTabularDialog($('#dialog'),{input,contextValid,async save(result,execution) {
-    const now=new Date().toISOString();
-    const original=file=>({id:file.id||file.key||'local:'+file.name+':'+file.size+':'+file.modified,
-      name:file.name,size:file.size,version:file.sha256||String(file.modified),revision:file.revision});
-    const {left,right,settings,rightSettings,options}=execution;
-    let leftOriginal=left;
-    if(left.blob&&cloudFolder()&&cloudSync?.settings().mode==='drive'&&cloudSync.view().connection?.connected) {
-      const head=await storeCloudFile(left.name,left.blob);
-      if(!contextValid()) return;
-      const {file}=await cloudProvider.getFileMetadata(head.key);
-      if(!contextValid()) return;
-      leftOriginal={...head,id:file.id};
+  const access=dataAccess(sources()),items=sources().filter(item=>!legacyPreview(item));
+  const canMaterialize=Boolean(cloudFolder()&&cloudSync?.view().connection?.connected);
+  async function persistOriginal(file,signal) {
+    if(!file) return null;
+    if(signal.aborted) throw signal.reason;
+    if(file.datasetId) {
+      const source=access.getDataset(file.datasetId);
+      return {kind:'dataset',id:source.id,version:source.version||1,name:source.name};
     }
-    const csvCell=value=>csvQuote(typeof value==='string'&&/^[\s\uFEFF]*[=+@-]/.test(value)&&!Number.isFinite(Number(value))?"'"+value:value);
-    const csv=[result.columns.map(csvCell).join(','),...result.rows.map(row=>result.columns.map(key=>csvCell(row[key])).join(','))].join('\n');
-    const source={id:crypto.randomUUID(),profileId,visibility:'profile',origin:'analysis',name:left.name+' · 분석 '+result.page+'페이지',
-      provider:leftOriginal.key?'Google Drive':'현재 기기',category:'분석 결과',type:left.name.split('.').at(-1).toUpperCase(),sample:false,
-      rows:result.rows,raw:csv,originalFormat:'CSV',originalName:left.name,size:left.size,version:1,createdAt:now,updatedAt:now,
-      cloudRef:leftOriginal.key?{key:leftOriginal.key,id:leftOriginal.id,sha256:leftOriginal.sha256,revision:leftOriginal.revision}:undefined,
-      provenance:{provider:leftOriginal.key?'Google Drive':'현재 기기',registeredAt:now,analysis:{original:original(leftOriginal),
-        joined:right?original(right):null,settings,rightSettings,options,at:now,columns:result.columns,page:result.page,
-        total:result.total,matched:result.matched,missing:result.missing,duplicateCount:result.duplicateCount,
-        joinMatches:result.joinMatches,sum:result.sum,numeric:result.numeric,groups:result.groups}}};
+    if(file.key) {
+      const id=file.id||(await cloudProvider.getFileMetadata(file.key)).file.id;
+      return {kind:'drive',id,key:file.key,name:file.name,size:file.size,sha256:file.sha256,revision:file.revision};
+    }
+    const {sha256}=await runTabularTask({task:'hash',left:{blob:file.blob}},{signal});
+    if(!contextValid()) throw new Error('작업공간이 변경되었습니다.');
+    if(canMaterialize&&cloudSync.settings().mode==='drive') {
+      const head=await storeCloudFile(file.name,file.blob,'files',undefined,sha256);
+      if(!contextValid()) throw new Error('작업공간이 변경되었습니다.');
+      return persistOriginal(head,signal);
+    }
+    await scope.saveDatasetFile(profileId,sha256,file.blob);
+    return {kind:'local',id:sha256,sha256,name:file.name,size:file.size,modified:file.modified};
+  }
+  openTabularDialog($('#dialog'),{input,contextValid,datasets:items,resolveDataset:id=>access.descriptor(id),canMaterialize,async save(result,execution,kind,control) {
+    const now=new Date().toISOString();
+    const {left,right}=execution,name=left.name;
+    const leftOriginal=await persistOriginal(left,control.signal),rightOriginal=await persistOriginal(right,control.signal);
+    if(!contextValid()||control.signal.aborted) return;
+    const {rows,dataset}=buildDataset({kind,result,execution,originalRef:leftOriginal,rightRef:rightOriginal,at:now});
+    if(kind==='materialized') {
+      if(!canMaterialize) throw new Error('Google Drive 연결을 확인하세요.');
+      const output=await runTabularTask({task:'materialize',...execution},control);
+      if(!contextValid()||control.signal.aborted) return;
+      if(output.rowCount!==dataset.rowCount) throw new Error('처리한 행 수가 변경되었습니다. 분석을 다시 실행하세요.');
+      const {sha256}=await runTabularTask({task:'hash',left:{blob:output.blob}},control);
+      if(!contextValid()||control.signal.aborted) return;
+      const head=await storeCloudFile(name.replace(/\.[^.]+$/,'').slice(0,120)+'-processed.csv',output.blob,'files',undefined,sha256);
+      if(!contextValid()||control.signal.aborted) return;
+      dataset.materializedRef=await persistOriginal(head,control.signal);
+    }
+    if(!contextValid()||control.signal.aborted) return;
+    const labels={virtual:right?'결합 데이터셋':'가상 데이터셋',aggregate:'집계 데이터셋',sample:'표본 데이터셋',materialized:'Drive 처리본'};
+    const source={id:crypto.randomUUID(),profileId,visibility:'profile',origin:'dataset',name:name+' · '+labels[kind],
+      provider:leftOriginal.key?'Google Drive':leftOriginal.kind==='dataset'?'연결 자료':'현재 기기',
+      category:labels[kind],type:'데이터셋',sample:false,rows,dataset,originalName:name,version:1,createdAt:now,updatedAt:now,
+      cloudRef:leftOriginal.key?leftOriginal:undefined};
     await saveSources(current=>[source,...current]);
     if(scope!==storage||auth.user?.id!==account) return;
     const project=state.workspace.projects.find(item=>item.id===projectId&&item.profileId===profileId);
@@ -1179,7 +1310,7 @@ function openFileAnalysis(input=null) {
       else if(scope.writeWorkspace(next)) state.workspace=next;
     }
     if(!contextValid()) return;
-    $('#dialog').close();state.detail=source.id;render();toast('표 분석 결과를 등록했습니다.');
+    $('#dialog').close();state.detail=source.id;render();toast(labels[kind]+'을 등록했습니다.');
   }});
 }
 
@@ -1231,7 +1362,7 @@ async function selectPickerFiles() {
 }
 async function storageAction(button) {
   const act=button.dataset.storageAction,key=button.dataset.cloudKey,cloudFile=key&&cloudSync?.head(key);
-  if(!cloudSync&&act!=='export') return;
+  if(!cloudSync&&!['export','export-project'].includes(act)) return;
   button.disabled=true;
   try {
     if(act==='connect') {
@@ -1253,9 +1384,12 @@ async function storageAction(button) {
       if(confirm('현재 작업공간을 복원 전 사본으로 보관하고 Drive 상태를 이 기기에서 열까요?')) await cloudSync.restoreRemote();
     } else if(act==='backup') {
       if(confirm('복원 전 로컬 작업공간을 다시 열까요?')) await cloudSync.restoreBackup();
-    } else if(act==='export') {
-      const records=await collectWorkspaceRecords(storage,auth.user?.id);
-      downloadBlob('AI-data-workspace.json',new Blob([JSON.stringify({schema:1,records:[...records].map(([k,v])=>[k,v.data])})],{type:'application/json'}));
+    } else if(act==='export'||act==='export-project') {
+      const project=activeProject();
+      if(act==='export-project'&&(!project||activeProfile()?.type!=='personal')) return;
+      const selection=act==='export-project'?{kind:'project',profileId:project.profileId,projectId:project.id}:{kind:'all'};
+      const records=await collectWorkspaceRecords(storage,auth.user?.id,selection);
+      downloadBlob(act==='export-project'?'AI-data-project.json':'AI-data-workspace.json',new Blob([JSON.stringify({schema:1,records:[...records].map(([k,v])=>[k,v.data])})],{type:'application/json'}));
     } else if(act==='picker') {
       await selectPickerFiles();
     } else if(cloudFile&&inCloudFolder(cloudFile.key)) {
@@ -1604,6 +1738,7 @@ document.addEventListener('click',event=>{
   if (!(event.target instanceof Element)) return;
   const item=event.target.closest('button, a[href="#data"]');
   if (!item) return;
+  if(item.hasAttribute('data-analysis-stop')) {specialistJob?.abort();return;}
   if (item.matches('a[data-setup-signup]')) {
     try {sessionStorage.setItem('city-twin-demo-goal',state.demo.question.trim());}
     catch { /* Sign-in remains available without browser storage. */ }
@@ -1654,7 +1789,10 @@ document.addEventListener('click',event=>{
   if (act==='analysis-export'&&analysisRecord()?.result) {const result=analysisRecord().result;download('분석 결과.csv',csv([result.headers,...result.rows]));return;}
   if (act==='project-docx') {
     const items=storage.readProject(activeProject().id,'analysis-results',{});
-    const sections=[{heading:'프로젝트 목표',lines:[activeProject().objective]},...Object.entries(items).filter(([,entry])=>entry.result).map(([id,{result}])=>({heading:projectModules[id]?.label||id,lines:[result.note,...result.provenance.map(ref=>ref.name+' v'+ref.version+(ref.sample?' · 시연 자료':''))],rows:[result.headers,...result.rows.slice(0,300)]}))];
+    const sections=[{heading:'프로젝트 목표',lines:[activeProject().objective]},...Object.entries(items).filter(([,entry])=>entry.result).map(([id,{result,at}])=>({heading:projectModules[id]?.label||id,
+      lines:[result.note,'계산 시점 '+at,...(needsRefresh(result)?['연결 원본 갱신 필요. 이 보고서는 저장된 분석을 포함합니다.']:[]),
+        ...result.provenance.map(ref=>[ref.name,'v'+ref.version,ref.range,ref.rowCount==null?'':ref.rowCount+'행',ref.originalVersion].filter(Boolean).join(' · '))],
+      rows:[result.headers,...result.rows.slice(0,300)]}))];
     downloadReport('프로젝트 결과 보고서.docx',createWorkspaceDocx(activeProject().title,sections));return;
   }
   if (item.dataset.workflowEdit) {workflowEditor(item.dataset.workflowEdit);return;}
@@ -1694,7 +1832,7 @@ document.addEventListener('click',event=>{
     if (!found) return;
     if (studioDelete) state.studio.scenarios=state.studio.scenarios.filter(entry=>entry.id!==studioDelete);
     else if (studioClone) state.studio.scenarios=[...state.studio.scenarios,{...structuredClone(found),id:crypto.randomUUID(),name:found.name+' 복사본'}];
-    else Object.assign(state.studio,{type:found.type,variables:structuredClone(found.variables),result:structuredClone(found.result),scenarioName:found.name});
+    else Object.assign(state.studio,{type:found.type,variables:structuredClone(found.variables),result:structuredClone(found.result),targetEvidence:found.targetEvidence||null,scenarioName:found.name});
     saveStudio();render();return;
   }
   if (welcomeExample!==undefined || act==='welcome-local') {
@@ -1819,7 +1957,7 @@ document.addEventListener('click',event=>{
   if (act==='studio-new') {state.studio.active=false;state.studio.request='';state.studio.result=null;saveStudio();render();return;}
   if (act==='studio-save') {
     if (!state.studio.result) {toast('먼저 시뮬레이션을 실행해 주세요.');return;}
-    const entry={id:crypto.randomUUID(),name:state.studio.scenarioName,type:state.studio.type,variables:structuredClone(state.studio.variables),result:structuredClone(state.studio.result),date:new Date().toISOString()};
+    const entry={id:crypto.randomUUID(),name:state.studio.scenarioName,type:state.studio.type,variables:structuredClone(state.studio.variables),result:structuredClone(state.studio.result),targetEvidence:state.studio.targetEvidence,date:new Date().toISOString()};
     state.studio.scenarios=[entry,...state.studio.scenarios];saveStudio();render();toast('시나리오를 저장했습니다.');return;
   }
   if (act==='studio-docx') {
@@ -1830,6 +1968,7 @@ document.addEventListener('click',event=>{
   if (act==='print-report') {window.print();return;}
   if (act==='register') {openRegistration();return;}
   if (act==='tabular-analysis') {openFileAnalysis();return;}
+  if (act==='dataset-geography') {void prepareGeography(item);return;}
   if (act==='close') {$('#dialog').close();return;}
   if (act==='test-api') {const form=$('#register-form');if(form.elements.endpoint.reportValidity()) void register(form,true);return;}
   if (act?.startsWith('go-')) {route(act.slice(3));return;}
@@ -1847,6 +1986,13 @@ document.addEventListener('click',event=>{
   }
   const selected=sources().find(source=>source.id===state.detail);
   if (!selected) return;
+  if(act==='reopen-dataset') {
+    const access=dataAccess(sources()),profile=state.activeProfileId;
+    void access.descriptor(selected.id).then(input=>{
+      if(state.activeProfileId===profile) openFileAnalysis({...input,datasetId:selected.id});
+    }).catch(error=>toast(error.message));
+    return;
+  }
   if(act==='refresh-api-source'&&selected.type==='API') {
     openRegistration('api');
     const form=$('#register-form');
@@ -2037,21 +2183,42 @@ document.addEventListener('submit',async event=>{
   }
   if (form.hasAttribute('data-analysis-form')) {
     event.preventDefault();
+    const scope=storage,project=activeProject(),section=projectSection,linked=scopedSources();
+    if(!project||specialistJob) return;
+    const controller=new AbortController(),button=form.querySelector('button[type=submit],button:not([type])'),
+      cancel=form.querySelector('[data-analysis-stop]'),status=form.querySelector('[data-analysis-status]');
+    specialistJob=controller;button.disabled=true;cancel.hidden=false;status.textContent='연결 자료 확인 중…';
     try {
       const data=new FormData(form),mapping={source:data.get('source'),secondary:data.get('secondary')},options={};
       for (const [key,value] of data) {
         if (key.startsWith('map-')) mapping[key.slice(4)]=value;
         if (key.startsWith('opt-')) options[key.slice(4)]=value;
       }
-      const result=analyzeRows(projectSection,scopedSources(),mapping,options);
-      result.provenance=result.provenance.map(({id,name,version,sample,provider,originalName})=>{
-        const source=scopedSources().find(item=>item.id===id);
-        return {id,name,version:version||1,sample,provider,originalName,originalFileId:source?.cloudRef?.id,
-          originalVersion:source?.cloudRef?.sha256,columns:source?.provenance?.analysis?.columns};
+      const primary=linked.find(item=>item.id===mapping.source);
+      const secondary=section==='welfare'&&mapping.secondary&&mapping.secondary!==mapping.source?linked.find(item=>item.id===mapping.secondary):null;
+      if(!primary||mapping.secondary&&section==='welfare'&&!secondary) throw new Error('프로젝트에 연결된 분석 및 결합 자료를 확인하세요.');
+      const inputs=secondary?[primary,secondary]:[primary],access=dataAccess(sources());
+      if(inputs.some(source=>source.dataset?.kind==='sample')&&!confirm('선택한 표본 데이터셋 범위로 분석할까요?')) return;
+      const [left,right]=await Promise.all(inputs.map(source=>access.descriptor(source.id)));
+      const result=await runTabularTask({task:'specialist',left,right,settings:{},rightSettings:{},section,mapping,options},{
+        signal:controller.signal,onProgress:info=>{status.textContent=info.phase+' '+info.progress+'%';}
       });
-      const id=activeProject().id,records=storage.readProject(id,'analysis-results',{});
-      if (storage.writeProject(id,'analysis-results',{...records,[projectSection]:{mapping,options,result,at:new Date().toISOString()}})) {analysisDraft=null;render();}
-    } catch(error) {toast(error.message);}
+      if(controller.signal.aborted||scope!==storage||activeProject()?.id!==project.id||projectSection!==section) return;
+      result.provenance=inputs.map(source=>({id:source.id,name:source.name,version:source.version||1,sample:source.sample,
+        provider:source.provider,originalFileId:source.cloudRef?.id,originalVersion:source.dataset?.originalVersion||source.cloudRef?.sha256,
+        range:datasetRange(source),rootRows:source.dataset?.lineage.rootRows??datasetRowCount(source),rowCount:datasetRowCount(source),
+        filteredRows:source.dataset?.lineage.filteredRows??0,excludedRows:source.dataset?.lineage.excludedRows??0,
+        columns:section==='statistics'?datasetColumns(source):datasetColumns(source).filter(key=>Object.values(mapping).includes(key)),
+        quality:source.dataset?.qualityProfile}));
+      result.scope={inputRows:result.inputRows??result.used??datasetRowCount(primary),used:result.used};
+      if(JSON.stringify(result).length>700000) throw new Error('저장할 분석 결과가 너무 큽니다. 필요한 지역이나 기간만 선택하세요.');
+      const records=scope.readProject(project.id,'analysis-results',{});
+      if(scope.writeProject(project.id,'analysis-results',{...records,[section]:{mapping,options,result,at:new Date().toISOString()}})) {analysisDraft=null;render();}
+    } catch(error) {if(!controller.signal.aborted) toast(error.message);}
+    finally {
+      if(specialistJob===controller) specialistJob=null;
+      button.disabled=false;cancel.hidden=true;status.textContent=controller.signal.aborted?'작업을 취소했습니다.':'';
+    }
     return;
   }
   if (form.id==='workflow-edit-form') {
@@ -2072,6 +2239,15 @@ document.addEventListener('submit',async event=>{
     persistWorkspace(updateProject(state.workspace,project.id,{objective:String(data.get('objective')).trim(),enabledModules,moduleConfig:{...project.moduleConfig,disabled:Object.values(projectModules).map(m=>m.requiredModule).filter(id=>id&&!enabledModules.includes(id))}}));
     $('#dialog').close();syncRoute();return;
   }
+  if(form.id==='analysis-widgets') {
+    event.preventDefault();
+    const project=activeProject();
+    if(!project) return;
+    const ids=Object.keys(storage.readProject(project.id,'analysis-results',{}));
+    const analysisWidgets=new FormData(form).getAll('widget').filter(id=>ids.includes(id));
+    if(storage.writeProject(project.id,'dashboard',{...storage.readProject(project.id,'dashboard',{}),analysisWidgets})) render();
+    return;
+  }
   if (form.id==='project-link-source') {
     event.preventDefault();
     const project=activeProject(),id=String(new FormData(form).get('id'));
@@ -2082,7 +2258,7 @@ document.addEventListener('submit',async event=>{
     event.preventDefault();
     const question=String(new FormData(form).get('question')).trim();
     if (!question||state.assistant.busy) return;
-    form.reset();void sendAssistantQuestion(question);return;
+    form.reset();void sendAssistantQuestion(question,event.submitter?.value==='dataset');return;
   }
   if (form.id==='project-create-form') {
     event.preventDefault();
@@ -2143,7 +2319,18 @@ document.addEventListener('submit',async event=>{
     event.preventDefault();
     const data=new FormData(form),module=policyModules[state.studio.type];
     const variables=Object.fromEntries(module.fields.map(([key])=>[key,Number(data.get(key))]));
-    try {state.studio.variables=variables;state.studio.scenarioName=String(data.get('scenarioName')).trim()||module.title;state.district=String(data.get('district'));state.studio.result=calculatePolicy(state.studio.type,variables);saveStudio();render();}
+    try {
+      let evidence=null;
+      if(data.get('targetEvidence')) {
+        const record=storage.readProject(activeProject().id,'analysis-results',{}).welfare;
+        evidence=policyTargetEvidence(record,Number(data.get('targetEvidence')));
+        if(!evidence||needsRefresh(record?.result)) throw new Error('복지 분석이 바뀌었습니다. 최신 분석 결과를 선택하세요.');
+        variables.target=evidence.value;
+      }
+      const result=calculatePolicy(state.studio.type,variables);
+      Object.assign(state.studio,{variables,result,targetEvidence:evidence,scenarioName:String(data.get('scenarioName')).trim()||module.title});
+      state.district=String(data.get('district'));saveStudio();render();
+    }
     catch(error){toast(error.message);}
     return;
   }
@@ -2195,7 +2382,7 @@ document.addEventListener('submit',async event=>{
     if (!selected) return;
     const data=new FormData(form);
     const mapping=Object.fromEntries(Object.keys(fieldLabels).map(field=>[field,String(data.get('field-'+field))]));
-    const key=String(data.get('indicator'));
+    const key=String(data.get('indicator')||'');
     const indicator=key?{key,label:String(data.get('indicator-label')).trim()||key,unit:String(data.get('indicator-unit')).trim(),aggregation:String(data.get('indicator-aggregation'))}:null;
     const button=form.querySelector('button');
     button.disabled=true;

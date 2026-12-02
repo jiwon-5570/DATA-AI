@@ -1,7 +1,18 @@
-import {analyzeTable,csvRows,inspectRows,tabularLimit} from './tabular-engine.js';
+import {analyzeTable,csvRows,inspectRows,scanTable,tabularLimit} from './tabular-engine.js';
 import {openXlsx} from './xlsx-reader.js';
+import {analyzeDatasetStream,collectRows,profileStream,summarizeDistricts,writeMaterializedCsv} from './dataset-analysis.js';
+import {hashBytes} from '../storage/storage-provider.js';
 
 async function inputFor(input,settings,onProgress) {
+  if(input.kind==='inline') return {sheets:[],rows:(async function*(){
+    yield input.columns;
+    for(const row of input.rows) yield input.columns.map(name=>row[name]??'');
+  })()};
+  if(input.kind==='query') {
+    const left=await inputFor(input.left,input.settings,onProgress);
+    const right=input.right?await inputFor(input.right,input.rightSettings,onProgress):null;
+    return {sheets:[],rows:scanTable(left.rows,input.options,right?.rows)};
+  }
   const {size,name,blob,key,accountId,sha256}=input;
   if(!size||size>tabularLimit) throw new Error('1바이트~100 MiB 범위의 파일을 선택하세요.');
   const extension=name.split('.').at(-1).toLowerCase();
@@ -43,14 +54,19 @@ async function inputFor(input,settings,onProgress) {
 
 self.onmessage=async ({data})=>{
   const {task,left,right,settings,rightSettings,options}=data;
-  let last=-1;
+  let last=-1,lastPhase='',processed=0;
   const progress=(phase,ratio)=>{
     const percent=Math.round(Math.max(0,Math.min(1,ratio))*100);
-    if(last===percent) return;
-    last=percent;self.postMessage({progress:percent,phase});
+    if(last===percent&&lastPhase===phase) return;
+    last=percent;lastPhase=phase;self.postMessage({progress:percent,phase,processed});
   };
   try {
     const started=performance.now();
+    if(task==='hash') {
+      if(!left.blob?.size||left.blob.size>tabularLimit) throw new Error('1바이트~100 MiB 범위의 파일을 선택하세요.');
+      self.postMessage({result:{sha256:await hashBytes(await left.blob.arrayBuffer())}});
+      return;
+    }
     const prepared=await inputFor(left,settings,ratio=>progress('원본 분석',ratio));
     if(task==='sheets') {
       self.postMessage({result:{sheets:prepared.sheets}});
@@ -61,7 +77,19 @@ self.onmessage=async ({data})=>{
       return;
     }
     const joined=right?await inputFor(right,rightSettings,ratio=>progress('결합 파일 분석',ratio)):null;
-    const result=await analyzeTable(prepared.rows,options,joined?.rows);
+    if(task==='specialist'||task==='bounded-rows'||task==='profile'||task==='materialize'||task==='districts') {
+      let result;
+      if(task==='specialist') result=await analyzeDatasetStream(data.section,prepared.rows,joined?.rows,data.mapping,options);
+      else if(task==='bounded-rows') result=await collectRows(prepared.rows,options);
+      else if(task==='profile') result=await profileStream(prepared.rows);
+      else if(task==='districts') result=await summarizeDistricts(prepared.rows,options);
+      else result=await writeMaterializedCsv(scanTable(prepared.rows,options,joined?.rows));
+      self.postMessage({result:{...result,durationMs:Math.round(performance.now()-started)}});
+      return;
+    }
+    const result=await analyzeTable(prepared.rows,options,joined?.rows,count=>{
+      processed=count;self.postMessage({progress:Math.max(0,last),phase:'조건 계산',processed});
+    });
     self.postMessage({result:{...result,durationMs:Math.round(performance.now()-started)}});
   } catch(error) {self.postMessage({error:error.message||'파일 분석을 완료하지 못했습니다.'});}
 };

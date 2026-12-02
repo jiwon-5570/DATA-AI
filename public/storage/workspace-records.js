@@ -11,7 +11,7 @@ function mapChats(input,scope,id) {
 }
 function plainSource(source) {
   const {id,profileId,visibility,origin,provenance,version,createdAt,updatedAt,name,type,category,provider,rows,raw,originalFormat,originalName,mapping,aggregation,indicator,asOf,cloudRef,size,api}=source;
-  return {id,profileId,visibility,origin,version,createdAt,updatedAt,name,type,category,provider,rows,raw,originalFormat,originalName,mapping,aggregation,indicator,asOf,cloudRef,size,
+  return {id,profileId,visibility,origin,version,createdAt,updatedAt,name,type,category,provider,rows,raw,originalFormat,originalName,mapping,aggregation,indicator,asOf,cloudRef,size,dataset:source.dataset,
     provenance:provenance?{provider:provenance.provider,registeredAt:provenance.registeredAt,analysis:provenance.analysis}:undefined,
     api:api?{origin:api.origin,method:'GET',format:api.format,path:api.path,authMode:api.authMode,lastSuccess:api.lastSuccess}:undefined};
 }
@@ -31,7 +31,15 @@ export async function collectWorkspaceRecords(storage,userId,selection={kind:'al
   for(const profile of profiles) {
     const labels={profile:displayName(profile.name,profile.id)};
     const wanted=selection.kind==='project'?new Set(projects.flatMap(p=>p.sourceIds)):null;
-    const sources=(await storage.loadSources(profile.id)||[]).filter(s=>s&&!s.sample&&validId(s.id)&&(!wanted||wanted.has(s.id)));
+    const available=(await storage.loadSources(profile.id)||[]).filter(s=>s&&!s.sample&&validId(s.id));
+    if(wanted) {
+      const byId=new Map(available.map(source=>[source.id,source]));
+      for(const id of wanted) {
+        const meta=byId.get(id)?.dataset;
+        for(const ref of [meta?.originalRef,meta?.processingDefinition?.rightRef]) if(ref?.kind==='dataset'&&byId.has(ref.id)) wanted.add(ref.id);
+      }
+    }
+    const sources=available.filter(source=>!wanted||wanted.has(source.id));
     add(profileKey(profile.id),'profile.json',{profile,sourceIds:sources.map(s=>s.id),
       chat:selection.kind==='project'?null:mapChats(chats,'profile',profile.id),
       research:selection.kind==='project'?[]:plans.filter(plan=>plan.profileId===profile.id&&!plan.projectId)},labels);
@@ -74,6 +82,13 @@ export function prepareRestore(records,userId) {
       const source=validId(sourceId)&&records.get(profileKey(id)+'/sources/'+sourceId);
       if(!source||source.id!==sourceId||source.sample||!hasText(source.name)||!Array.isArray(source.rows)||source.rows.length>10000)
         throw new Error('원본 데이터가 없거나 분석 한도를 초과했습니다.');
+      const meta=source.dataset;
+      if(meta&&(meta.schemaVersion!==1||!['virtual','aggregate','sample','materialized'].includes(meta.kind)||
+        !Array.isArray(meta.schema)||meta.schema.length>273||!meta.schema.every(column=>typeof column==='string'&&column.length<=170)||
+        !Number.isSafeInteger(meta.rowCount)||meta.rowCount<0||!Array.isArray(meta.previewRows)||meta.previewRows.length>8||
+        !meta.processingDefinition||!meta.lineage||(['virtual','materialized'].includes(meta.kind)&&source.rows.length)||
+        (meta.kind==='virtual'&&(!meta.originalRef||!meta.queryDefinition))||(meta.kind==='materialized'&&!meta.materializedRef)))
+        throw new Error('데이터셋의 스키마 또는 분석 범위를 확인할 수 없습니다.');
       return {...plainSource(source),profileId:id,sample:false};
     });
     sources.set(id,linked);

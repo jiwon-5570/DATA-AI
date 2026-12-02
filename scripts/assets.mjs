@@ -22,6 +22,10 @@ export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': [
   '/samples/specialist-data.js': ['samples/specialist-data.js', 'text/javascript'],
   '/analysis/profiling.js': ['analysis/profiling.js', 'text/javascript'],
   '/analysis/tabular-engine.js': ['analysis/tabular-engine.js', 'text/javascript'],
+  '/analysis/dataset-model.js': ['analysis/dataset-model.js', 'text/javascript'],
+  '/analysis/dataset-access.js': ['analysis/dataset-access.js', 'text/javascript'],
+  '/analysis/dataset-analysis.js': ['analysis/dataset-analysis.js', 'text/javascript'],
+  '/analysis/dataset-query.js': ['analysis/dataset-query.js', 'text/javascript'],
   '/analysis/xlsx-reader.js': ['analysis/xlsx-reader.js', 'text/javascript'],
   '/analysis/tabular-worker.js': ['analysis/tabular-worker.js', 'text/javascript'],
   '/analysis/tabular-view.js': ['analysis/tabular-view.js', 'text/javascript']};

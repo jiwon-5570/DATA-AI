@@ -65,6 +65,18 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{},onC
     catch { return read(`sources:${scopeId}`,(scopeId==='legacy'||scopeId==='legacy-workspace')?read('sources',[]):[]); }
   }
 
+  async function datasetFile(profileId,id,blob) {
+    const db=await openSourceStore();
+    return new Promise((resolve,reject)=>{
+      const transaction=db.transaction('workspace',blob?'readwrite':'readonly');
+      const store=transaction.objectStore('workspace');
+      const key=prefix+'dataset-file:'+JSON.stringify([profileId,id]);
+      const request=blob?store.put(blob,key):store.get(key);
+      transaction.oncomplete=()=>resolve(request.result);
+      transaction.onabort=transaction.onerror=()=>reject(transaction.error||request.error);
+    });
+  }
+
   function updateSources(currentSources, update, scopeId='legacy') {
     const task=sourceWrites.then(async()=>{
       const db=await openSourceStore().catch(()=>null);
@@ -94,5 +106,6 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{},onC
     } catch {return [];}
   };
 
-  return {read, write, remove, loadSources, updateSources, readWorkspace, writeWorkspace, readProject, writeProject, clearProject, keys};
+  return {read, write, remove, loadSources, updateSources, readWorkspace, writeWorkspace, readProject, writeProject, clearProject, keys,
+    loadDatasetFile:(profile,id)=>datasetFile(profile,id),saveDatasetFile:(profile,id,blob)=>datasetFile(profile,id,blob)};
 }

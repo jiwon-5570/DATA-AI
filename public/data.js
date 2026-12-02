@@ -1,3 +1,5 @@
+import {canUseInline,datasetColumns,legacyPreview} from './analysis/dataset-model.js';
+
 export const topics = {
   aging: {label:'고령인구 비율', unit:'%', action:'복지 거점 추가', cost:45000000, description:'65세 이상 인구 ÷ 전체 인구 × 100', color:'#219D92'},
   heat: {label:'폭염 취약도', unit:'점', action:'무더위쉼터 추가', cost:22000000, description:'폭염 노출과 쉼터 접근성을 나타내는 예시 지표 (0~100)', color:'#EF8B48'},
@@ -131,7 +133,7 @@ const cachedMappings=new WeakMap();
 export function sourceMapping(source) {
   if (cachedMappings.has(source)) return cachedMappings.get(source);
   const detected={};
-  const keys=new Map(columns(source.rows).map(({key})=>[normalize(key),key]));
+  const keys=new Map(datasetColumns(source).map(key=>[normalize(key),key]));
   for (const [field,aliases] of Object.entries(fields)) {
     const key=aliases.map(normalize).find(alias=>keys.has(alias));
     if (key) detected[field]=keys.get(key);
@@ -202,30 +204,20 @@ function location(row, mapping) {
 
 export const metricFields=['population','senior','facilities','heat','care'];
 
-function summarize(entries, aggregation) {
-  const latest=entries.reduce((max,entry)=>entry.date>max?entry.date:max,'');
-  const current=entries.filter(entry=>entry.date===latest);
-  const values=current.map(entry=>entry.value);
-  if (aggregation==='sum') return {value:values.reduce((sum,value)=>sum+value,0),date:latest};
-  if (aggregation==='average') return {value:values.reduce((sum,value)=>sum+value,0)/values.length,date:latest};
-  if (!values.every(value=>value===values[0])) return {conflict:true,date:latest};
-  return {value:values[0],date:latest};
-}
-
-const cachedSourceData=new WeakMap();
-export function getSourceData(source) {
-  if (cachedSourceData.has(source)) return cachedSourceData.get(source);
+export function districtAccumulator(source,maxDistricts=Infinity) {
   const mapping=sourceMapping(source);
   const districts=new Map();
+  const fields=source.indicator?[...metricFields,'value']:metricFields;
   let unnamed=0, invalid=0, conflicts=0;
-  for (const row of source.rows) {
+  function add(row) {
     const point=location(row,mapping);
     const name=regionName(row[mapping.name]) || (point?point.map(value=>value.toFixed(6)).join(', '):'');
-    if (!name) {unnamed++;continue;}
+    if (!name) {unnamed++;return;}
+    if(Number.isFinite(maxDistricts)&&name.length>512) throw new Error('지역 식별 값은 512자 이하여야 합니다.');
+    if(!districts.has(name)&&districts.size>=maxDistricts) throw new Error('지도 집계의 지점 수가 너무 많습니다. 지역 또는 기간 범위를 좁혀 주세요.');
     const entry=districts.get(name)??{name,point,entries:{}};
     if (!entry.point && point) entry.point=point;
     const date=period(row[mapping.date]);
-    const fields=source.indicator?[...metricFields,'value']:metricFields;
     for (const field of fields) {
       const key=field==='value'?source.indicator.key:mapping[field];
       if (!key) continue;
@@ -234,22 +226,38 @@ export function getSourceData(source) {
         if (row[key]!=null && String(row[key]).trim()) invalid++;
         continue;
       }
-      (entry.entries[field]??=[]).push({value,date});
+      const old=entry.entries[field];
+      if(!old||date>old.date) entry.entries[field]={first:value,sum:value,count:1,date,conflict:false};
+      else if(date===old.date) {old.sum+=value;old.count++;old.conflict||=value!==old.first;}
     }
     districts.set(name,entry);
   }
-  const rows=[...districts.values()].map(({name,point,entries})=>{
-    const spatial=districtNames.get(normalize(name));
-    const values={name,lat:point?.[1],lng:point?.[0],shape:spatial?.shape,x:spatial?.x,y:spatial?.y,dates:{},conflicts:[]};
-    for (const [field,data] of Object.entries(entries)) {
-      const result=summarize(data,field==='value'?source.indicator.aggregation:source.aggregation);
-      if (result.conflict) {conflicts++;values.conflicts.push(field);values.dates[field]=result.date;continue;}
-      values[field]=result.value;
-      values.dates[field]=result.date;
-    }
-    return values;
-  });
-  const result={rows,unnamed,invalid,conflicts};
+  function result() {
+    conflicts=0;
+    const rows=[...districts.values()].map(({name,point,entries})=>{
+      const spatial=districtNames.get(normalize(name));
+      const values={name,lat:point?.[1],lng:point?.[0],shape:spatial?.shape,x:spatial?.x,y:spatial?.y,dates:{},conflicts:[]};
+      for(const [field,data] of Object.entries(entries)) {
+        const mode=field==='value'?source.indicator.aggregation:source.aggregation;
+        values.dates[field]=data.date;
+        if(mode!=='sum'&&mode!=='average'&&data.conflict) {conflicts++;values.conflicts.push(field);continue;}
+        values[field]=mode==='sum'?data.sum:mode==='average'?data.sum/data.count:data.first;
+      }
+      return values;
+    });
+    return {rows,unnamed,invalid,conflicts};
+  }
+  return {add,result};
+}
+
+const cachedSourceData=new WeakMap();
+export function getSourceData(source) {
+  if(source.geoSummary&&!legacyPreview(source)) return source.geoSummary;
+  if(!canUseInline(source)) return {rows:[],unnamed:0,invalid:0,conflicts:0};
+  if (cachedSourceData.has(source)) return cachedSourceData.get(source);
+  const accumulator=districtAccumulator(source);
+  source.rows.forEach(accumulator.add);
+  const result=accumulator.result();
   cachedSourceData.set(source,result);
   return result;
 }
@@ -258,7 +266,7 @@ export function dataset(sources, input, indicatorSource) {
   if (input==='sample') return districts;
   if (indicatorSource) return getSourceData(indicatorSource).rows;
   const merged=new Map();
-  for (const source of sources.filter(source=>!source.sample).toReversed()) {
+  for (const source of sources.filter(source=>!source.sample&&source.dataset?.kind!=='sample').toReversed()) {
     for (const row of getSourceData(source).rows) {
       const target=merged.get(row.name)??{name:row.name,shape:row.shape,x:row.x,y:row.y,dates:{}};
       if (Number.isFinite(row.lat)) {target.lat=row.lat;target.lng=row.lng;}

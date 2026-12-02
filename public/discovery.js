@@ -1,4 +1,5 @@
 import {columns, columnFor, dataset, metric, sourceMapping} from './data.js';
+import {canUseInline,datasetColumns,datasetRange,datasetRowCount} from './analysis/dataset-model.js';
 
 const region = '대구광역시 남구';
 export const questions = {who:'누가', what:'무엇을', when:'언제', where:'어디서', why:'왜', how:'어떻게'};
@@ -49,8 +50,11 @@ const plans = [
 export function describeSource(source) {
   return {
     id:source.id, name:source.name.slice(0,100), category:source.category.slice(0,50),
-    sample:Boolean(source.sample), rows:source.rows.length,
-    columns:columns(source.rows).slice(0,35).map(({key})=>key.slice(0,55))
+    sample:Boolean(source.sample), rows:datasetRowCount(source),
+    columns:datasetColumns(source).slice(0,35).map(key=>key.slice(0,55)),
+    range:datasetRange(source),quality:source.dataset?.qualityProfile?{
+      missing:source.dataset.qualityProfile.missing?.slice(0,35),duplicateCount:source.dataset.qualityProfile.duplicateCount
+    }:undefined
   };
 }
 
@@ -67,6 +71,7 @@ function keyValues(source, key) {
 }
 
 export function inspectJoins(sources) {
+  sources=sources.filter(canUseInline);
   const columnsBySource = sources.map(joinColumns);
   const joins = [];
   for (const [index, left] of sources.entries()) {
@@ -100,7 +105,7 @@ export function priorityDistricts(sources, topic) {
 
 function baselinePlan(plan, sources, question) {
   const relevant = sources.filter(source=>{
-    const keys=columns(source.rows).map(({key})=>key);
+    const keys=datasetColumns(source);
     return plan.fields.some(field=>sourceMapping(source)[field]) || plan.keywords.test([source.name,...keys].join(' '));
   });
   const usable = relevant.filter(source=>!source.sample);
@@ -124,7 +129,7 @@ function baselinePlan(plan, sources, question) {
 }
 
 export function suggestLocally(mode, question, sources, joins) {
-  const signal = sources.map(source=>[source.name,...columns(source.rows).map(({key})=>key)].join(' ')).join(' ');
+  const signal = sources.map(source=>[source.name,...datasetColumns(source)].join(' ')).join(' ');
   const candidates = plans.map(plan=>{
     const fit=plan.fields.filter(field=>sources.some(source=>sourceMapping(source)[field])).length;
     return {plan, score:(plan.keywords.test(question)?10+(plan.specificity??0):0)+(plan.keywords.test(signal)?4:0)+fit};

@@ -1,3 +1,6 @@
+import {datasetRowCount,legacyPreview} from './analysis/dataset-model.js';
+import {sourceMapping} from './data.js';
+
 export const policyModules = {
   welfare:{label:'사회복지',title:'고령층 복지시설 확충',unitLabel:'신규 시설 수',beneficiaryLabel:'신규 수혜 가능 인구',fields:[
     ['budget','총 가용 예산','원',1,1000000000000,300000000],['years','사업 시행 기간','년',1,10,3],['target','정책 대상 인구','명',1,1000000,10000],
@@ -52,12 +55,22 @@ export function calculatePolicy(type,variables) {
 }
 
 export function readiness(type,sources) {
-  const hasRows=sources.some(source=>source.rows?.length);
-  const hasRegion=sources.some(source=>source.mapping?.name||source.sample);
-  const hasPopulation=sources.some(source=>source.mapping?.population||source.sample);
+  const usable=sources.filter(source=>!legacyPreview(source));
+  const hasRows=usable.some(source=>datasetRowCount(source)>0);
+  const hasRegion=usable.some(source=>sourceMapping(source).name||source.sample);
+  const hasPopulation=usable.some(source=>sourceMapping(source).population||source.sample);
   const required=[['분석 가능한 행',hasRows],['지역 식별 항목',hasRegion],['대상 인구 항목',hasPopulation]];
   const met=required.filter(([,ok])=>ok).length;
   return {status:met===3?'분석 가능':met>=1?'제한적 분석 가능':'추가 데이터 필요',required,limited:type!=='welfare'&&type!=='climate'};
+}
+
+export function policyTargetEvidence(record,index) {
+  if(!record?.result?.scope||!Number.isSafeInteger(index)||index<0) return null;
+  const {headers,rows,provenance}=record.result;
+  if(headers[0]!=='지역'||headers[1]!=='고령인구') return null;
+  const [region,value]=rows[index]||[];
+  if(typeof region!=='string'||!Number.isSafeInteger(value)||value<1||value>1000000) return null;
+  return {region,value,index,at:record.at,provenance};
 }
 
 export function parsePolicyRequest(text) {

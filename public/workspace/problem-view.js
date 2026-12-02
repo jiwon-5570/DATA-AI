@@ -44,7 +44,8 @@ export function catalogPanel({query='',provider='all',auth='',year='',region='',
         external('목록조회서비스 활용 신청','https://www.data.go.kr/data/15077093/openapi.do'):'')+'</div>':''}
     <details><summary>공식 사이트에서 직접 찾기</summary><div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div></details>
     <p role="status">${e(error||(!busy&&done&&!records.length&&!(provider==='data-go-kr'&&portalStatus[providers.dataPortal])?
-      '연결된 제공처에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 World Bank 지표를 조회하지 못했습니다.':''))}</p>${matches}`);
+      '연결된 제공처에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 World Bank 지표를 조회하지 못했습니다.':''))}</p>
+    ${matches?`<div class="workflow-board catalog-results">${matches}</div>`:''}`);
 }
 
 export function requirementsPanel(items,sources,stale) {
@@ -86,7 +87,7 @@ export function workflowWorkspace(nodes,{view,requirements,sources,stale,href,re
   const step=(node,index)=>{
     const state=statusOfStep(node,nodes,requirements,sources,stale);
     const parents=nodes.filter(item=>predecessorIds(node).includes(item.id));
-    return `<article class="workflow-node"><span>${index+1}</span><div><h3>${button(node.title,'data-workflow-open',node.id)}</h3>
+    return `<article class="workflow-node numbered-workflow-node"><span>${index+1}</span><div><h3>${button(node.title,'data-workflow-open',node.id)}</h3>
       <p>${e(node.description||'')}</p><small>${e(state.label)}${state.reason?' · '+e(state.reason):''}</small>
       ${view==='flow'&&parents.length?`<p class="note">← ${e(parents.map(parent=>parent.title).join(' · '))}</p>`:''}
       ${node.section&&refs.modules.includes(node.section)?`<a href="${e(href(node.section))}">연결된 업무 화면</a>`:''}

@@ -1094,13 +1094,22 @@ function studioDashboard(project,linked) {
   };
   const modules=new Set(projectMenu(project).map(item=>item.id)),available=Object.entries(widgets).filter(([,item])=>modules.has(item[2]));
   const order=saved.studioWidgets||available.map(([id])=>id);
-  const controls=`<details><summary>위젯 선택 및 순서</summary><form id="studio-widgets" class="form work-form">
+  const controls=`<details class="progress-options"><summary>위젯 선택 및 순서</summary><form id="studio-widgets" class="form work-form">
     <div class="work-fields">${available.map(([id,[title]])=>`<label>${escape(title)}<select name="${id}">
     ${[['','숨기기'],...available.map((_,index)=>[index+1,String(index+1)])].map(([value,label])=>
       `<option value="${value}" ${(order.includes(id)?order.indexOf(id)+1:'')===value?'selected':''}>${label}</option>`).join('')}</select></label>`).join('')}</div>
     <button class="btn">위젯 저장</button></form></details>`;
-  return workCard('프로젝트 진행 현황',controls+`<div class="work-fields">${order.filter(id=>widgets[id]&&modules.has(widgets[id][2])).map(id=>
-    `<article class="workflow-node"><div><a href="${projectHref(widgets[id][2])}">${escape(widgets[id][0])}</a><p>${escape(widgets[id][1])}</p></div></article>`).join('')}</div>`);
+  const glyphs={data:'database',catalog:'search',ai:'ai',decision:'check',simulation:'sim',reports:'report',updates:'link',next:'layers'};
+  const tiles=order.filter(id=>Object.hasOwn(widgets,id)&&modules.has(widgets[id][2])).map(id=>{
+    const [title,detail,section]=widgets[id];
+    return `<li><a class="progress-widget" href="${projectHref(section)}">
+      <span class="progress-widget-heading"><span class="progress-widget-icon">${icon(glyphs[id],17)}</span>
+        <strong>${escape(title)}</strong>${icon('chevron',14)}</span>
+      <span class="progress-widget-detail">${escape(detail)}</span>
+    </a></li>`;
+  }).join('');
+  return `<section class="card work-card project-progress"><h2>프로젝트 진행 현황</h2>${controls}
+    ${tiles?`<ul class="progress-widgets">${tiles}</ul>`:'<p class="note">위젯 선택 및 순서에서 표시할 항목을 선택하세요.</p>'}</section>`;
 }
 
 function workflowNodes(project) {

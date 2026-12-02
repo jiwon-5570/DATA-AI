@@ -91,7 +91,7 @@ export function decisionView(state,{project,editing,simulations,evidence,sensiti
   const choose=result.eligible>=2?form('studio-select',`<div class="work-fields">${select('선정할 대안','alternative',result.rows.filter(row=>row.score!==null).map(row=>[row.id,row.title]))}${area('선정 이유','reason','',1200)}</div>`,'최종 대안 및 평가 버전 저장'):'';
   return workCard('프로젝트 목표',`<p>${e(project.objective||'프로젝트 설정에서 목표를 입력하세요.')}</p>`+(aiReady?action('AI에 해결안·평가 기준 질문','decision-ai'):''))+
     workCard('평가 기준',configured+criteriaForm,action('기준 추가','criterion-edit'))+
-    workCard('해결안',alternativesList+draftForm,action('대안 추가','alternative-edit'))+
+    workCard('해결안',(alternativesList?`<div class="workflow-board">${alternativesList}</div>`:'')+draftForm,action('대안 추가','alternative-edit'))+
     workCard('대안 비교',`<p class="note">완성된 대안을 기준으로 최소·최대 정규화 후 가중합을 계산합니다. 모두 같은 값이면 해당 기준은 모두 100%입니다.</p>`+
       ranking(result,criteria)+radar+(criteria.length>1&&!result.error?form('studio-sensitivity',`<div class="work-fields">${select('바꿔 볼 기준','criterion',criteria.map(item=>[item.id,item.name]),sensitivity?.id)}${field('변경 가중치 (%)','weight',sensitivity?.weight,'type="number" step="any" required min="0" max="100"')}</div>`,'민감도 비교'):'')+
       (adjusted?`<h3>가중치 변경 결과</h3><p class="note">다른 기준의 가중치를 기존 비율에 따라 재배분했습니다.</p>`+ranking(adjusted,criteria):'')+choose)+
@@ -100,10 +100,11 @@ export function decisionView(state,{project,editing,simulations,evidence,sensiti
 }
 
 function reportPreview(report,stale) {
-  return report.sections.map(section=>`<article class="workflow-node"><div><h3>${e(section.title)}</h3>
+  if(!report.sections.length) return '';
+  return `<div class="workflow-board">${report.sections.map(section=>`<article class="workflow-node"><div><h3>${e(section.title)}</h3>
     ${section.evidence.some(stale)?'<p class="form-error">연결 근거 갱신 필요 · 저장 시점의 값 표시</p>':''}
     ${reportSections({sections:[section]}).map((entry,index)=>(index?`<h4>${e(entry.heading)}</h4>`:'')+entry.lines.map(line=>`<p>${e(line)}</p>`).join('')+
-      (entry.rows?.length?workTable(entry.rows[0],entry.rows.slice(1).map(row=>row.map(e))):'')).join('')}</div></article>`).join('');
+      (entry.rows?.length?workTable(entry.rows[0],entry.rows.slice(1).map(row=>row.map(e))):'')).join('')}</div></article>`).join('')}</div>`;
 }
 
 export function reportStudioView(reports,{selected,editing,evidence,stale,canDrive,aiReady}) {

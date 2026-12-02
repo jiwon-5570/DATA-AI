@@ -51,6 +51,7 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   assert.doesNotMatch(custom,/CITY TWIN AI|행정과제 발굴|대구 남구/);
   assert.doesNotMatch(element('#sidebar').innerHTML,/CITY TWIN AI|행정과제 발굴|정책 시뮬레이션/);
   assert.match(custom,/프로젝트 준비도|AI 실행 계획/);
+  assert.match(custom,/<ul class="progress-widgets">[\s\S]*<a class="progress-widget" href="[^"]+">[\s\S]*자료 확보 및 품질/);
   assert.match(show(personal,blank,'data'),/프로젝트 데이터 요구사항[\s\S]*공식 데이터 검색/);
   assert.match(show(personal,blank,'workflow'),/단계별 작업공간[\s\S]*흐름도[\s\S]*상태 보드/);
   assert.match(show(personal,blank,'simulation'),/사용할 수 없는 프로젝트 기능/);

@@ -1,6 +1,8 @@
 import http from 'node:http';
 import {loadEnvFile} from 'node:process';
 import {parseArgs} from 'node:util';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
 import {loadAssets} from './assets.mjs';
 import worker from '../worker/index.js';
 
@@ -8,13 +10,14 @@ try { loadEnvFile('.env'); } catch (error) { if (error.code !== 'ENOENT') throw 
 const {values} = parseArgs({options: {port: {type: 'string'}, host: {type: 'string'}, strictPort: {type: 'boolean'}}});
 const port = Number(values.port || process.env.PORT || 4000);
 const host = values.host || process.env.HOST || '127.0.0.1';
+const db=new DatabaseSync(process.env.DATA_AI_AUTH_FILE||'.data-ai-auth.sqlite');
+db.exec(readFileSync(new URL('../worker/auth-schema.sql',import.meta.url),'utf8'));
+const AUTH_DB={prepare(sql){return {bind(...args){return {first:()=>db.prepare(sql).get(...args),run:()=>db.prepare(sql).run(...args)};}};}};
 http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, 'http://localhost:' + port);
+    const url = new URL(req.url, 'http://'+(req.headers.host||'localhost:'+port));
     if (req.method === 'GET' && url.pathname === '/signin-with-chatgpt') {
-      const destination = url.searchParams.get('return_to');
-      const localPages = ['/#projects', '/#setup', '/#dashboard'];
-      res.writeHead(303, {Location: localPages.includes(destination) ? destination : '/'}).end();
+      res.writeHead(303, {Location:'/\u0023account'}).end();
       return;
     }
     const chunks = [];
@@ -29,7 +32,7 @@ http.createServer(async (req, res) => {
     }
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
     const request = new Request(url, {method: req.method, headers: req.headers, body});
-    const output = await worker.fetch(request, process.env, {assets: await loadAssets()});
+    const output = await worker.fetch(request, {...process.env,AUTH_DB}, {assets: await loadAssets()});
     res.writeHead(output.status, Object.fromEntries(output.headers)).end(Buffer.from(await output.arrayBuffer()));
   } catch {
     res.writeHead(500).end('Internal server error');

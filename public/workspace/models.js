@@ -5,13 +5,15 @@ const list = value => Array.isArray(value)?value.filter(Boolean):[];
 export function createProfile(input={}) {
   const createdAt=input.createdAt||iso();
   return {id:input.id||stableId('profile'),name:String(input.name||'나의 프로필'),workspaceName:String(input.workspaceName||'나의 AI 데이터 스튜디오'),
-    type:input.type==='sample'?'sample':'personal',ownerScope:input.ownerScope||'browser',purpose:input.purpose||'',roles:list(input.roles),interests:list(input.interests),details:list(input.details),custom:input.custom||'',goal:input.goal||'',experience:input.experience||'',materials:list(input.materials),workflow:list(input.workflow),region:input.region||'',createdAt,updatedAt:input.updatedAt||createdAt};
+    type:input.type==='sample'?'sample':'personal',templateId:input.templateId||'',ownerScope:input.ownerScope||'browser',purpose:input.purpose||'',roles:list(input.roles),interests:list(input.interests),details:list(input.details),custom:input.custom||'',goal:input.goal||'',experience:input.experience||'',materials:list(input.materials),workflow:list(input.workflow),region:input.region||'',createdAt,updatedAt:input.updatedAt||createdAt};
 }
 
 export function createProject(profileId,input={}) {
   if (!profileId) throw new Error('프로젝트에는 프로필 ID가 필요합니다.');
   const createdAt=input.createdAt||iso();
-  return {id:input.id||stableId('project'),profileId,title:String(input.title||'새 프로젝트'),description:input.description||'',objective:input.objective||'',domain:input.domain||'general',instructions:input.instructions||'',status:input.status||'planning',sourceIds:list(input.sourceIds),workflowIds:list(input.workflowIds),analysisIds:list(input.analysisIds),chatIds:list(input.chatIds),dashboardConfig:input.dashboardConfig||{widgets:[]},enabledModules:list(input.enabledModules),favorite:Boolean(input.favorite),archived:Boolean(input.archived),createdAt,updatedAt:input.updatedAt||createdAt};
+  const settings=Object.fromEntries(['moduleConfig','menuConfig','analysisConfig','reviewConfig','reportConfig'].map(key=>[key,input[key]||{}]));
+  return {id:input.id||stableId('project'),profileId,title:String(input.title||'새 프로젝트'),description:input.description||'',objective:input.objective||'',domain:input.domain||'general',instructions:input.instructions||'',status:input.status||'planning',sourceIds:list(input.sourceIds),workflowIds:list(input.workflowIds),analysisIds:list(input.analysisIds),chatIds:list(input.chatIds),dashboardConfig:input.dashboardConfig||{widgets:[]},enabledModules:list(input.enabledModules),favorite:Boolean(input.favorite),archived:Boolean(input.archived),createdAt,updatedAt:input.updatedAt||createdAt,
+    projectType:input.projectType||'custom',templateId:input.templateId||'',templateVersion:input.templateVersion||0,workflowTemplateId:input.workflowTemplateId||'',dataRequirements:list(input.dataRequirements),...settings};
 }
 
 export function createWorkspaceState(input={}) {

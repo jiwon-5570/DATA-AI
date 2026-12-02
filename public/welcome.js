@@ -86,10 +86,10 @@ export function welcomeViews({escape, icon, action}) {
         </form>
       </section>`;
   }
-  function projects(items=[]) {
+  function projects(items=[],auth={}) {
     const choices = items.map(item=>`<li><a class="project-choice" href="${escape(item.href)}"><strong>${escape(item.title)}</strong><small>${escape(item.objective||'목표를 설정해 주세요.')}</small></a></li>`).join('');
     return `<div class="welcome-header"><a class="welcome-brand" href="#projects"><span class="brand-icon">${icon('layers',23)}</span>내 작업공간</a>
-      <div><a class="btn" href="#home">홈으로 돌아가기</a></div></div>
+      <div>${auth.user?action('로그아웃','auth-logout'):'<a class="btn" href="#account">로그인 · 회원가입</a>'}<a class="btn" href="#home">홈으로 돌아가기</a></div></div>
       <section class="card setup-card" aria-labelledby="projects-title">
         <h1 id="projects-title" tabindex="-1">프로젝트 선택</h1>
         <p>AI 데이터 스튜디오에서 만들거나 저장한 프로젝트를 선택하세요.</p>

@@ -96,7 +96,7 @@ test('예시 프로필 인스턴스마다 독립 ID와 다섯 개 프로젝트�
   assert.ok(first.projects.some(item=>item.templateId==='sample-budget-simulation'&&item.enabledModules.includes('budget')&&item.enabledModules.includes('map')));
   const legacy={version:2,profiles:[{...first.profile,templateId:undefined}],projects:first.projects.filter(item=>item.templateId!=='sample-budget-simulation')};
   assert.equal(syncSampleProjects(legacy).projects.length,5);
-  const outdated={version:2,profiles:[first.profile],projects:first.projects.map(item=>item.templateId==='sample-budget-simulation'?{...item,enabledModules:item.enabledModules.filter(module=>module!=='map')}:item)};
+  const outdated={version:2,profiles:[first.profile],projects:first.projects.map(item=>item.templateId==='sample-budget-simulation'?{...item,templateVersion:0,enabledModules:item.enabledModules.filter(module=>module!=='map')}:item)};
   assert.ok(syncSampleProjects(outdated).projects.find(item=>item.templateId==='sample-budget-simulation').enabledModules.includes('map'));
 });
 

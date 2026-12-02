@@ -8,6 +8,12 @@ export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': [
   '/core/router.js': ['core/router.js', 'text/javascript'], '/core/migration.js': ['core/migration.js', 'text/javascript'],
   '/core/credits.js': ['core/credits.js', 'text/javascript'],
   '/workspace/models.js': ['workspace/models.js', 'text/javascript'], '/samples/daegu-profile.js': ['samples/daegu-profile.js', 'text/javascript'],
+  '/workspace/project-templates.js': ['workspace/project-templates.js', 'text/javascript'],
+  '/workspace/module-registry.js': ['workspace/module-registry.js', 'text/javascript'],
+  '/projects/budget.js': ['projects/budget.js', 'text/javascript'],
+  '/projects/budget-views.js': ['projects/budget-views.js', 'text/javascript'],
+  '/projects/analysis.js': ['projects/analysis.js', 'text/javascript'],
+  '/samples/specialist-data.js': ['samples/specialist-data.js', 'text/javascript'],
   '/analysis/profiling.js': ['analysis/profiling.js', 'text/javascript']};
 
 export async function loadAssets() {

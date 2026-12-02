@@ -1,4 +1,7 @@
+import {projectTemplates, sampleTypes} from '../workspace/project-templates.js';
+import {demoSourceByType} from './specialist-data.js';
 const now = '2026-01-01T00:00:00.000Z';
+const templateVersion=3;
 
 export const sampleProfileTemplate = Object.freeze({
   id:'sample-daegu-namgu', name:'대구광역시 남구', workspaceName:'CITY TWIN AI',
@@ -30,7 +33,12 @@ export function createSampleWorkspaceInstance(instanceId='guest') {
   const id=`${sampleProfileTemplate.id}-${instanceId}`;
   const createdAt=new Date().toISOString();
   const profile={...sampleProfileTemplate,id,ownerScope:`guest:${instanceId}`,templateId:sampleProfileTemplate.id,createdAt,updatedAt:createdAt};
-  const projects=sampleProjectTemplates.map(item=>({...item,id:`${item.id}-${instanceId}`,profileId:id,templateId:item.id,createdAt,updatedAt:createdAt}));
+  const projects=sampleProjectTemplates.map(item=>{
+    const projectType=sampleTypes[item.id];
+    return {...item,id:`${item.id}-${instanceId}`,profileId:id,templateId:item.id,templateVersion,projectType,workflowTemplateId:projectType,
+      sourceIds:demoSourceByType[projectType]?[...item.sourceIds,demoSourceByType[projectType]]:item.sourceIds,
+      enabledModules:[...new Set([...item.enabledModules,...projectTemplates[projectType].modules])],createdAt,updatedAt:createdAt};
+  });
   return {profile,projects};
 }
 
@@ -42,9 +50,12 @@ export function syncSampleProjects(workspace) {
       const existingIndex=projects.findIndex(item=>item.profileId===profile.id&&(item.templateId===template.templateId||item.id===template.id||item.id.startsWith(`${template.templateId}-`)));
       if (existingIndex>=0) {
         const existing=projects[existingIndex];
-        const enabledModules=[...new Set([...(existing.enabledModules||[]),...template.enabledModules])];
-        if (enabledModules.length!==(existing.enabledModules||[]).length) {
-          projects[existingIndex]={...existing,enabledModules};changed=true;
+        if (!existing.templateVersion) {
+          const disabled=existing.moduleConfig?.disabled||[];
+          const enabledModules=[...new Set([...(existing.enabledModules||[]),...template.enabledModules])].filter(id=>!disabled.includes(id));
+          const demoSource=demoSourceByType[template.projectType];
+          const sourceIds=demoSource?[...new Set([...(existing.sourceIds||[]),demoSource])]:existing.sourceIds;
+          projects[existingIndex]={...existing,sourceIds,enabledModules,templateId:template.templateId,templateVersion,projectType:template.projectType,workflowTemplateId:template.workflowTemplateId};changed=true;
         }
         continue;
       }

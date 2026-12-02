@@ -29,6 +29,10 @@ function zip(files) {
 const paragraph=(text,style='')=>`<w:p>${style?`<w:pPr><w:pStyle w:val="${style}"/></w:pPr>`:''}<w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
 const table=rows=>`<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr>${rows.map(row=>`<w:tr>${row.map(cell=>`<w:tc><w:p><w:r><w:t>${escapeXml(cell)}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`;
 
+export function createWorkspaceDocx(title,sections) {
+  return packageDocument(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraph(title,'Title')}${sections.map(({heading,lines=[],rows})=>paragraph(heading,'Heading1')+lines.map(line=>paragraph(line)).join('')+(rows?.length?table(rows):'')).join('')}<w:sectPr/></w:body></w:document>`);
+}
+
 export function createPolicyDocx({title,region,module,variables,result,sources,scenarioName}) {
   const money=value=>new Intl.NumberFormat('ko-KR').format(value)+'원';
   const document=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
@@ -40,6 +44,10 @@ export function createPolicyDocx({title,region,module,variables,result,sources,s
     ${paragraph('5. 사용 데이터','Heading1')}${sources.length?sources.map(source=>paragraph(`${source.name} · ${source.provider} · ${source.rows.length}행`)).join(''):paragraph('연결된 데이터 없음')}
     ${paragraph('6. 분석 방법 및 한계','Heading1')}${paragraph(result.method)}${paragraph('본 결과는 사용자 입력 조건과 연결 데이터에 따른 시나리오 결과이며 실제 정책 효과를 보장하지 않습니다. 시설 위치, 도로망 접근성, 법적 제약 및 공식 단가는 별도 검증이 필요합니다.')}
     <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`;
+  return packageDocument(document);
+}
+
+function packageDocument(document) {
   return zip({
     '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
     '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',

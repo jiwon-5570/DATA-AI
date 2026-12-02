@@ -80,7 +80,7 @@ export function createWorkspaceStorage({prefix=defaultPrefix, onError=()=>{}}={}
   const writeWorkspace = workspace => write('workspace-v2',workspace);
   const readProject = (projectId,key,fallback) => read(`project:${projectId}:${key}`,fallback);
   const writeProject = (projectId,key,value) => write(`project:${projectId}:${key}`,value);
-  const clearProject = projectId => ['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses'].every(key=>remove(`project:${projectId}:${key}`));
+  const clearProject = projectId => ['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results'].map(key=>remove(`project:${projectId}:${key}`)).every(Boolean);
 
   return {read, write, remove, loadSources, updateSources, readWorkspace, writeWorkspace, readProject, writeProject, clearProject};
 }

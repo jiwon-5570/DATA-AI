@@ -207,18 +207,30 @@ function renderFloatingAssistant() {
   const host=$('#floating-assistant');
   if (!host) return;
   if (!state.assistant.preferences.enabled||welcomePages.includes(state.page)||!activeProfile()||state.page==='workspace-missing') {host.innerHTML='';return;}
-  const messages=assistantMessages(),walletLabel=creditLabel(state.assistant.wallet);
-  host.innerHTML=`${state.assistant.open?`<aside class="floating-chat" aria-label="AI Chat"><header><div><span class="floating-chat-mark">${icon('ai',21)}</span><div><strong>AI Chat</strong><small>${escape(activeProject()?.title||activeProfile().workspaceName)}</small></div></div><button type="button" data-action="assistant-close" aria-label="AI Chat 닫기">×</button></header><div class="floating-chat-credit"><span>AI 코인</span><strong>${escape(walletLabel)}</strong></div><div class="floating-chat-messages" aria-live="polite">${messages.length?messages.map(message=>`<article class="${message.role}"><span>${message.role==='user'?'나':'AI'}</span><p>${escape(message.text)}</p></article>`).join(''):`<div class="floating-chat-empty">${icon('ai',24)}<strong>무엇을 도와드릴까요?</strong><p>데이터 현황, 통합 방법이나 다음 작업을 물어보세요.</p></div>`}${state.assistant.busy?'<article class="assistant"><span>AI</span><p class="chat-thinking">답변을 준비하고 있어요…</p></article>':''}</div><form id="floating-assistant-form"><textarea name="question" rows="2" maxlength="1000" required placeholder="데이터나 작업에 대해 질문하세요" ${state.assistant.busy?'disabled':''}></textarea><button type="submit" aria-label="질문 보내기" ${state.assistant.busy?'disabled':''}>${icon('chevron',18)}</button></form><footer>AI는 실수할 수 있어요. 중요한 결과는 데이터로 검증하세요.</footer></aside>`:''}<button type="button" class="floating-chat-button" data-action="assistant-open" aria-label="AI Chat 열기" aria-expanded="${state.assistant.open}">${icon('ai',27)}<span class="floating-chat-status"></span></button>`;
+  const messages=assistantMessages(),walletLabel=creditLabel(state.assistant.wallet),project=activeProject();
+  const {open,busy}=state.assistant,disabled=busy?'disabled':'';
+  const showTools=open&&project&&state.config.claudeReady&&scopedSources().some(source=>!legacyPreview(source));
+  host.innerHTML=`${open?`<aside class="floating-chat" aria-label="AI Chat">
+    <header><div><span class="floating-chat-mark">${icon('ai',21)}</span><div><strong>AI Chat</strong><small>${escape(project?.title||activeProfile().workspaceName)}</small></div></div>
+      <button type="button" data-action="assistant-close" aria-label="AI Chat 닫기">×</button></header>
+    <div class="floating-chat-credit"><span>AI 코인</span><strong>${escape(walletLabel)}</strong></div>
+    <div class="floating-chat-messages" aria-live="polite">${messages.length?messages.map(message=>
+      `<article class="${message.role}"><span>${message.role==='user'?'나':'AI'}</span><p>${escape(message.text)}</p></article>`).join(''):
+      `<div class="floating-chat-empty">${icon('ai',24)}<strong>무엇을 도와드릴까요?</strong><p>데이터 현황, 통합 방법이나 다음 작업을 물어보세요.</p></div>`}
+      ${busy?'<article class="assistant"><span>AI</span><p class="chat-thinking">답변을 준비하고 있어요…</p></article>':''}</div>
+    <form id="floating-assistant-form">
+      <div class="floating-chat-compose">
+        <textarea name="question" rows="2" maxlength="1000" required aria-label="질문" placeholder="데이터나 작업에 대해 질문하세요" ${disabled}></textarea>
+        <button class="floating-chat-send" type="submit" aria-label="질문 보내기" ${disabled}>${icon('chevron',18)}</button>
+      </div>
+      ${showTools?`<div class="floating-chat-tools" role="group" aria-label="분석 도구">
+        <button class="btn" type="submit" name="mode" value="execution" ${disabled}>AI 실행 계획</button>
+        <button class="btn" type="submit" name="mode" value="dataset" ${disabled}>빠른 집계</button>
+      </div>`:''}
+    </form>
+    <footer>AI는 실수할 수 있어요. 중요한 결과는 데이터로 검증하세요.</footer>
+  </aside>`:''}<button type="button" class="floating-chat-button" data-action="assistant-open" aria-label="AI Chat 열기" aria-expanded="${open}">${icon('ai',27)}<span class="floating-chat-status"></span></button>`;
   const list=host.querySelector('.floating-chat-messages');
-  const form=host.querySelector('#floating-assistant-form');
-  if(form&&activeProject()&&state.config.claudeReady&&scopedSources().some(source=>!legacyPreview(source))) {
-    const button=document.createElement('button');
-    button.type='submit';button.name='mode';button.value='execution';button.className='btn';
-    button.textContent='AI 실행 계획';button.disabled=state.assistant.busy;
-    form.append(button);
-    const quick=button.cloneNode(false);
-    quick.value='dataset';quick.textContent='빠른 집계';form.append(quick);
-  }
   if (list) {
     for (const [index,message] of messages.entries()) {
       if (message.proposal?.type!=='add-workflow-step'||message.applied||!activeProject()) continue;

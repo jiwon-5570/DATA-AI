@@ -13,18 +13,25 @@ const manualPortals=[['공공데이터포털','https://www.data.go.kr/'],['KOSIS
 const external=(label,url)=>checkedLink(url)?'<a class="btn" href="'+e(checkedLink(url))+'" target="_blank" rel="noopener noreferrer">'+e(label)+'</a>':'';
 export function catalogPanel({query='',provider='all',auth='',year='',region='',format='',records=[],providers={},busy=false,error='',done=false,partial=false},canAttach,requirements=[],aiReady=false) {
   const verified=value=>e(value||'확인 필요');
-  const matches=records.map((record,index)=>`<article class="workflow-node"><div><h3>${e(record.title)}</h3><p>${e(record.provider)} · 공식 검색 결과</p><p>${verified(record.description)}</p>
+  const types={file:'파일 데이터',api:'오픈API',link:'연계 데이터'};
+  const matches=records.map((record,index)=>`<article class="workflow-node"><div><h3>${e(record.title)}</h3><p>${e([record.provider,types[record.kind],'공식 검색 결과'].filter(Boolean).join(' · '))}</p><p>${verified(record.description)}</p>
     <details><summary>메타데이터와 확인 시점</summary><dl class="details"><dt>공식 제공기관</dt><dd>${verified(record.organization)}</dd><dt>제공 형식</dt><dd>${verified(record.format)}</dd>
     <dt>지역 범위</dt><dd>${verified(record.region)}</dd><dt>기간</dt><dd>${verified(record.coverage)}</dd><dt>갱신 주기</dt><dd>${verified(record.frequency)}</dd>
     <dt>최종 수정</dt><dd>${verified(record.modified)}</dd><dt>단위</dt><dd>${verified(record.unit)}</dd><dt>확인 시점</dt><dd>${verified(record.checkedAt)}</dd></dl></details>
-    <p class="note">${record.api?'대한민국 국가 단위 API입니다. 필요한 지역 수준과 열을 확인하세요.':'공식 통계표에서 실제 범위와 제공 형식을 확인한 다음 내려받은 파일을 등록하세요.'}</p>
+    <p class="note">${record.api?'대한민국 국가 단위 API입니다. 필요한 지역 수준과 열을 확인하세요.':
+      record.kind==='api'?'공식 상세에서 활용 신청과 호출 주소를 확인한 뒤 데이터 보관함에서 API를 등록하세요.':
+      record.kind==='link'?'공식 상세에서 제공기관의 데이터 이용 방법을 확인하세요.':'공식 상세에서 제공 형식을 확인한 다음 내려받은 파일을 등록하세요.'}</p>
     <div class="form-actions">${external('공식 출처 열기',record.detail)}${external('이용 조건',record.terms)}${external('API 사용 안내',record.apiGuide)}
-    ${record.api?button('API 등록 (대한민국)','data-catalog-register',index):button('내려받은 파일 등록','data-catalog-file',index)}${canAttach?button('필요 자료에 추가','data-catalog-need',index)+button('결합 조건 검토','data-catalog-compare',index):''}</div>
+    ${record.api?button('API 등록 (대한민국)','data-catalog-register',index):
+      record.kind==='api'||record.kind==='link'?'':button('내려받은 파일 등록','data-catalog-file',index)}${canAttach?button('필요 자료에 추가','data-catalog-need',index)+button('결합 조건 검토','data-catalog-compare',index):''}</div>
     ${requirements.length?`<form class="form work-form" data-catalog-attach="${index}"><label>기존 요구사항에 후보 연결<select name="requirement" required>${option('','선택')}${requirements.map(item=>option(item.id,item.name)).join('')}</select></label><button class="btn">후보 연결</button></form>`:''}
     </div></article>`).join('');
   const kosisStatus={'missing-key':'KOSIS 서버 인증 키가 아직 설정되지 않았습니다.',quota:'KOSIS 조회 한도를 초과했습니다.',denied:'KOSIS 인증을 확인해 주세요.',upstream:'KOSIS 응답을 받지 못했습니다.'};
+  const portalStatus={'missing-key':'공공데이터포털 목록 검색 인증키를 설정하면 앱에서 바로 검색할 수 있습니다.',quota:'공공데이터포털 조회 한도를 초과했습니다.',
+    denied:'공공데이터포털 목록조회서비스의 활용 신청과 인증키를 확인해 주세요.',upstream:'공공데이터포털 응답을 받지 못했습니다.',partial:'공공데이터포털 검색 결과 일부를 불러왔습니다.'};
+  const portalSearch='https://www.data.go.kr/tcs/dss/selectDataSetList.do?'+new URLSearchParams({keyword:query});
   return workCard('외부 데이터 검색',`<form id="catalog-search" class="form work-form"><div class="work-fields"><label>검색어·분야<input name="q" required minlength="2" maxlength="100" value="${e(query)}" placeholder="주민등록인구, 고용, 복지"></label>
-    <label>제공처<select name="provider">${[['all','전체'],['kosis','KOSIS'],['world-bank','World Bank']].map(([id,label])=>option(id,label,provider)).join('')}</select></label>
+    <label>제공처<select name="provider">${[['all','전체'],['data-go-kr','공공데이터포털'],['kosis','KOSIS'],['world-bank','World Bank']].map(([id,label])=>option(id,label,provider)).join('')}</select></label>
     <label>인증<select name="auth">${[['','전체'],['yes','인증 필요'],['no','인증 없이 이용']].map(([id,label])=>option(id,label,auth)).join('')}</select></label>
     <label>지역<input name="region" maxlength="40" value="${e(region)}" placeholder="메타데이터 내 지역"></label><label>포함 연도<input name="year" pattern="[0-9]{4}" value="${e(year)}" placeholder="예: 2024"></label>
     <label>확인된 형식<select name="format">${[['','전체'],['JSON API','JSON API']].map(([id,label])=>option(id,label,format)).join('')}</select></label></div>
@@ -32,8 +39,12 @@ export function catalogPanel({query='',provider='all',auth='',year='',region='',
     ${aiReady?button('AI에 검색어 추천 요청','data-catalog-ai'):''}</div></form>
     <p class="note">지역·연도·형식 조건은 확인된 메타데이터에 적용됩니다. World Bank 검색은 주요 WDI 지표를 대상으로 합니다.</p>
     ${kosisStatus[providers?.kosis]?'<p role="status">'+e(kosisStatus[providers.kosis])+'</p>':''}
+    ${portalStatus[providers?.dataPortal]?'<div class="form-actions"><p role="status">'+e(portalStatus[providers.dataPortal])+'</p>'+
+      external('공공데이터포털에서 이 검색어로 찾기',portalSearch)+(providers.dataPortal==='missing-key'||providers.dataPortal==='denied'?
+        external('목록조회서비스 활용 신청','https://www.data.go.kr/data/15077093/openapi.do'):'')+'</div>':''}
     <details><summary>공식 사이트에서 직접 찾기</summary><div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div></details>
-    <p role="status">${e(error||(!busy&&done&&!records.length?'연결된 지표에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 지표를 조회하지 못했습니다.':''))}</p>${matches}`);
+    <p role="status">${e(error||(!busy&&done&&!records.length&&!(provider==='data-go-kr'&&portalStatus[providers.dataPortal])?
+      '연결된 제공처에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 World Bank 지표를 조회하지 못했습니다.':''))}</p>${matches}`);
 }
 
 export function requirementsPanel(items,sources,stale) {

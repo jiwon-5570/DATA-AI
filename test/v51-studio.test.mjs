@@ -55,6 +55,53 @@ test('KOSIS 인증 누락, 할당량, 오류, 공식 응답의 키 및 외부 UR
   } finally {globalThis.fetch=original;}
 });
 
+test('공공데이터포털은 제목과 키워드를 검색하고 공식 파일·오픈API 목록을 중복 없이 표시한다',async()=>{
+  const original=globalThis.fetch,calls=[],key='fixture+secret=';
+  const lookup=(term,env={DATA_GO_KR_API_KEY:encodeURIComponent(key)})=>worker.fetch(
+    new Request('https://studio.example/api/dataset-search?'+new URLSearchParams({provider:'data-go-kr',q:term}),
+      {headers:{'cf-connecting-ip':'mock-data-portal'}}),env);
+  const file={id:'15001234',title:'<b>지역 인구</b>',org_nm:'제공기관',page_url:'https://www.data.go.kr/data/15001234/fileData.do?ignored=yes'};
+  const api={id:'15005678',title:'인구 조회',page_url:'https://www.data.go.kr/data/15005678/openapi.do'};
+  let status=200;
+  try {
+    globalThis.fetch=async (url,options)=>{
+      const target=new URL(url),field=[...target.searchParams.keys()].find(key=>key.startsWith('cond['));
+      calls.push(field);
+      assert.equal(target.origin,'https://api.odcloud.kr');
+      assert.equal(target.pathname,'/api/15077093/v1/dataset');
+      assert.equal(target.searchParams.get('serviceKey'),null);
+      assert.equal(options.headers.Authorization,'Infuser '+key);
+      assert.equal(options.redirect,'error');
+      if(status!==200) return Response.json({}, {status});
+      return Response.json({data:field==='cond[title::LIKE]'?[file,
+        {...api,id:'15009999',page_url:'https://not.data.go.kr/data/15009999/openapi.do'},
+        {...api,id:'15009998'}, {...api,is_deleted:'Y'}]:[file,api]});
+    };
+    const missing=await (await lookup('인구',{})).json();
+    assert.equal(missing.providers.dataPortal,'missing-key');
+    assert.equal(calls.length,0);
+    assert.match(catalogPanel({provider:'data-go-kr',query:'인구',done:true,providers:missing.providers},true),/공공데이터포털에서 이 검색어로 찾기/);
+    const response=await lookup('지역 인구'),body=await response.text(),result=JSON.parse(body);
+    assert.equal(result.providers.dataPortal,'ready');
+    assert.equal(result.providers.worldBank,null);
+    assert.deepEqual(calls.sort(),['cond[keywords::LIKE]','cond[title::LIKE]']);
+    assert.deepEqual(result.records.map(record=>[record.title,record.kind,record.detail]),[
+      ['지역 인구','file','https://www.data.go.kr/data/15001234/fileData.do'],
+      ['인구 조회','api','https://www.data.go.kr/data/15005678/openapi.do']
+    ]);
+    assert.doesNotMatch(body,/fixture|ignored=yes/);
+    assert.match(catalogPanel({records:[result.records[0]]},true),/내려받은 파일 등록/);
+    assert.doesNotMatch(catalogPanel({records:[result.records[1]]},true),/내려받은 파일 등록/);
+    assert.match(catalogPanel({provider:'data-go-kr'},true),/value="data-go-kr" selected>공공데이터포털/);
+    await lookup('지역 인구');
+    assert.equal(calls.length,2);
+    status=401;
+    assert.equal((await (await lookup('인증 오류')).json()).providers.dataPortal,'denied');
+    status=429;
+    assert.equal((await (await lookup('할당량 초과')).json()).providers.dataPortal,'quota');
+  } finally {globalThis.fetch=original;}
+});
+
 test('독립 계산값으로 가중합, 동일 값, 누락, 목표 방향, 민감도 및 선정 이력을 검증한다',()=>{
   const criteria=[
     buildCriterion({name:'예산',direction:'cost',kind:'cost',unit:'원',weight:'40'},'cost'),

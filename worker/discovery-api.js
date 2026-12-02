@@ -15,7 +15,7 @@ const worldBankIndicators=[
   ['IT.NET.USER.ZS','인터넷 이용률','인터넷 디지털 기술 서비스 internet digital'],
   ['IS.ROD.PAVE.ZS','포장 도로 비율','도로 교통 운송 road transport']
 ];
-const indicatorCache=new Map(),kosisCache=new Map(),discoverRate=new Map();
+const indicatorCache=new Map(),kosisCache=new Map(),dataPortalCache=new Map(),discoverRate=new Map();
 const discoveryReply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const catalogTerm=text=>text.toLowerCase().normalize('NFKC');
 
@@ -114,12 +114,63 @@ async function searchKosis(query,key) {
   return result;
 }
 
+function dataPortalRecord(row) {
+  if(!row||row.is_deleted==='Y'||!/^\d{1,20}$/.test(String(row.id??''))) return null;
+  const sourceId=String(row.id),title=providerText(row.title,300);
+  if(!title) return null;
+  let url;
+  try {url=new URL(row.page_url);} catch {return null;}
+  const path=url.pathname.match(/^\/data\/(\d{1,20})\/(fileData|openapi|linkedData|standardData)\.do$/);
+  if(url.protocol!=='https:'||!['www.data.go.kr','data.go.kr'].includes(url.hostname)||
+    url.port||url.username||url.password||path?.[1]!==sourceId) return null;
+  const kind={fileData:'file',openapi:'api',linkedData:'link',standardData:'file'}[path[2]];
+  return {id:'data-go-kr:'+sourceId,providerId:'data-go-kr',sourceId,title,label:title,provider:'공공데이터포털',kind,
+    organization:providerText(row.org_nm,300),description:providerText(row.desc,600),category:providerText(row.new_category_nm||row.category_nm,100),
+    detail:'https://www.data.go.kr'+url.pathname,format:null,region:null,coverage:null,unit:null,frequency:null,
+    modified:/^\d{4}-\d{2}-\d{2}/.test(row.updated_at||'')?String(row.updated_at).slice(0,10):null,
+    terms:null,download:null,api:null,authRequired:kind==='api'?true:null,checkedAt:new Date().toISOString()};
+}
+
+async function queryDataPortal(query,field,key) {
+  const params=new URLSearchParams({page:'1',perPage:'10',returnType:'JSON',['cond['+field+'::LIKE]']:query});
+  const response=await fetch('https://api.odcloud.kr/api/15077093/v1/dataset?'+params,{
+    headers:{Accept:'application/json',Authorization:'Infuser '+key},redirect:'error',signal:AbortSignal.timeout(9000)
+  });
+  if(response.status===429) return {state:'quota',records:[]};
+  if(response.status===401||response.status===403) return {state:'denied',records:[]};
+  if(!response.ok) return {state:'upstream',records:[]};
+  const payload=await readDiscoveryJson(response);
+  if(!Array.isArray(payload?.data)) return {state:'upstream',records:[]};
+  return {state:'ready',records:payload.data.slice(0,10).map(dataPortalRecord).filter(Boolean)};
+}
+
+async function searchDataPortal(query,credential) {
+  const configured=credential?.trim();
+  if(!configured||configured==='data-portal-test-key') return {state:'missing-key',records:[]};
+  const cached=dataPortalCache.get(query);
+  if(cached&&Date.now()-cached.at<10*60*1000) return cached.result;
+  let key=configured;
+  try {key=decodeURIComponent(key);} catch { /* Allow a plain key containing a percent sign. */ }
+  if(!/^[\x21-\x7e]{1,250}$/.test(key)||key==='data-portal-test-key') return {state:'denied',records:[]};
+  const results=await Promise.all(['title','keywords'].map(field=>queryDataPortal(query,field,key).catch(()=>({state:'upstream',records:[]}))));
+  const ready=results.filter(item=>item.state==='ready');
+  const records=[...new Map(ready.flatMap(item=>item.records).map(record=>[record.id,record])).values()];
+  const state=ready.length===2?'ready':ready.length?'partial':
+    ['quota','denied','upstream'].find(value=>results.some(item=>item.state===value));
+  const result={state,records};
+  if(state==='ready') {
+    if(dataPortalCache.size>=200) dataPortalCache.delete(dataPortalCache.keys().next().value);
+    dataPortalCache.set(query,{at:Date.now(),result});
+  }
+  return result;
+}
+
 async function datasetSearch(request,env={}) {
   if(request.method!=='GET') return discoveryReply({error:'GET 요청만 지원합니다.'},405);
   if(request.headers.get('sec-fetch-site')==='cross-site') return discoveryReply({error:'동일 사이트에서 요청해 주세요.'},403);
   const fields=new URL(request.url).searchParams;
   const provider=fields.get('provider')||'all';
-  if([...fields.keys()].some(key=>!['q','provider'].includes(key))||!['all','world-bank','kosis'].includes(provider))
+  if([...fields.keys()].some(key=>!['q','provider'].includes(key))||!['all','world-bank','kosis','data-go-kr'].includes(provider))
     return discoveryReply({error:'검색 조건을 확인해 주세요.'},400);
   const q=fields.get('q')?.trim()||'';
   if(q.length<2||q.length>100) return discoveryReply({error:'검색어를 2~100자로 입력하세요.'},400);
@@ -130,16 +181,18 @@ async function datasetSearch(request,env={}) {
   const normalized=catalogTerm(q);
   const matches=worldBankIndicators.map(item=>({item,score:catalogTerm(item.join(' ')).split(/\s+/).reduce((sum,term)=>
     sum+(term.length>=2&&normalized.includes(term)?term.length:0),0)})).filter(item=>item.score).sort((a,b)=>b.score-a.score).slice(0,5);
-  const [checked,kosis]=await Promise.all([
-    Promise.allSettled(provider==='kosis'?[]:matches.map(({item:[code,label]})=>findWorldBankIndicator(code,label))),
-    provider==='world-bank'?null:searchKosis(q,env.KOSIS_API_KEY).catch(()=>({state:'upstream',records:[]}))
+  const includes=id=>provider==='all'||provider===id;
+  const [checked,kosis,dataPortal]=await Promise.all([
+    Promise.allSettled(includes('world-bank')?matches.map(({item:[code,label]})=>findWorldBankIndicator(code,label)):[]),
+    includes('kosis')?searchKosis(q,env.KOSIS_API_KEY).catch(()=>({state:'upstream',records:[]})):null,
+    includes('data-go-kr')?searchDataPortal(q,env.DATA_GO_KR_API_KEY).catch(()=>({state:'upstream',records:[]})):null
   ]);
   const records=checked.flatMap(item=>item.status==='fulfilled'?[item.value]:[]);
   const partial=checked.some(item=>item.status==='rejected');
   if(provider==='world-bank'&&checked.length&&!records.length)
     return discoveryReply({error:'World Bank 공식 지표를 조회하지 못했습니다. 잠시 후 다시 시도하세요.'},502);
-  return discoveryReply({provider,records:[...(kosis?.records||[]),...records],partial,
-    providers:{kosis:kosis?.state||null,worldBank:provider==='kosis'?null:partial?'partial':'ready'}});
+  return discoveryReply({provider,records:[...(dataPortal?.records||[]),...(kosis?.records||[]),...records],partial,
+    providers:{dataPortal:dataPortal?.state||null,kosis:kosis?.state||null,worldBank:includes('world-bank')?partial?'partial':'ready':null}});
 }
 
 export {datasetSearch};

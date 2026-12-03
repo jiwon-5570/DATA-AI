@@ -1,4 +1,4 @@
-import {escapeHtml as e} from '../core/ui.js';
+import {escapeHtml as e,icon} from '../core/ui.js';
 import {workCard,workTable} from '../projects/budget-views.js';
 import {legacyPreview} from '../analysis/dataset-model.js';
 import {acquisitionOf,checkedLink,requirementStatus,requirementStates,readinessOf,workflowStates,statusOfStep,blockTypes,predecessorIds} from './problem-model.js';
@@ -30,22 +30,28 @@ export function catalogPanel({query='',provider='all',auth='',year='',region='',
   const portalStatus={'missing-key':'공공데이터포털 목록 검색 인증키를 설정하면 앱에서 바로 검색할 수 있습니다.',quota:'공공데이터포털 조회 한도를 초과했습니다.',
     denied:'공공데이터포털 목록조회서비스의 활용 신청과 인증키를 확인해 주세요.',upstream:'공공데이터포털 응답을 받지 못했습니다.',partial:'공공데이터포털 검색 결과 일부를 불러왔습니다.'};
   const portalSearch='https://www.data.go.kr/tcs/dss/selectDataSetList.do?'+new URLSearchParams({keyword:query});
-  return workCard('외부 데이터 검색',`<form id="catalog-search" class="form work-form"><div class="work-fields"><label>검색어·분야<input name="q" required minlength="2" maxlength="100" value="${e(query)}" placeholder="주민등록인구, 고용, 복지"></label>
-    <label>제공처<select name="provider">${[['all','전체'],['data-go-kr','공공데이터포털'],['kosis','KOSIS'],['world-bank','World Bank']].map(([id,label])=>option(id,label,provider)).join('')}</select></label>
-    <label>인증<select name="auth">${[['','전체'],['yes','인증 필요'],['no','인증 없이 이용']].map(([id,label])=>option(id,label,auth)).join('')}</select></label>
-    <label>지역<input name="region" maxlength="40" value="${e(region)}" placeholder="메타데이터 내 지역"></label><label>포함 연도<input name="year" pattern="[0-9]{4}" value="${e(year)}" placeholder="예: 2024"></label>
-    <label>확인된 형식<select name="format">${[['','전체'],['JSON API','JSON API']].map(([id,label])=>option(id,label,format)).join('')}</select></label></div>
-    <div class="form-actions"><button class="btn primary" ${busy?'disabled':''}>${busy?'공식 지표 조회 중…':'공식 데이터 검색'}</button>
-    ${aiReady?button('AI에 검색어 추천 요청','data-catalog-ai'):''}</div></form>
-    <p class="note">지역·연도·형식 조건은 확인된 메타데이터에 적용됩니다. World Bank 검색은 주요 WDI 지표를 대상으로 합니다.</p>
+  const status=error||(!busy&&done&&!records.length&&!(provider==='data-go-kr'&&portalStatus[providers.dataPortal])?
+      '연결된 제공처에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 World Bank 지표를 조회하지 못했습니다.':'');
+  return `<section class="card work-card catalog-panel"><h2>외부 데이터 검색</h2>
+    <form id="catalog-search" class="form catalog-search-form" aria-busy="${busy}">
+    <label class="catalog-query">검색어·분야<input name="q" required minlength="2" maxlength="100" value="${e(query)}" placeholder="주민등록인구, 고용, 복지"></label>
+    <label class="catalog-provider">제공처<select name="provider">${[['all','전체'],['data-go-kr','공공데이터포털'],['kosis','KOSIS'],['world-bank','World Bank']].map(([id,label])=>option(id,label,provider)).join('')}</select></label>
+    <label class="catalog-auth">인증<select name="auth">${[['','전체'],['yes','인증 필요'],['no','인증 없이 이용']].map(([id,label])=>option(id,label,auth)).join('')}</select></label>
+    <label class="catalog-region">지역<input name="region" maxlength="40" value="${e(region)}" placeholder="메타데이터 내 지역"></label>
+    <label class="catalog-year">포함 연도<input name="year" pattern="[0-9]{4}" value="${e(year)}" placeholder="예: 2024"></label>
+    <label class="catalog-format">확인된 형식<select name="format">${[['','전체'],['JSON API','JSON API']].map(([id,label])=>option(id,label,format)).join('')}</select></label>
+    <button type="submit" class="btn primary catalog-submit" ${busy?'disabled':''}>${icon('search',15)}${busy?'조회 중…':'공식 데이터 검색'}</button></form>
+    <div class="catalog-support">
+      <p class="note">지역·연도·형식 조건은 확인된 메타데이터에 적용됩니다. World Bank 검색은 주요 WDI 지표를 대상으로 합니다.</p>
+      ${aiReady?button('AI에 검색어 추천 요청','data-catalog-ai'):''}
+    </div>
     ${kosisStatus[providers?.kosis]?'<p role="status">'+e(kosisStatus[providers.kosis])+'</p>':''}
     ${portalStatus[providers?.dataPortal]?'<div class="form-actions"><p role="status">'+e(portalStatus[providers.dataPortal])+'</p>'+
       external('공공데이터포털에서 이 검색어로 찾기',portalSearch)+(providers.dataPortal==='missing-key'||providers.dataPortal==='denied'?
         external('목록조회서비스 활용 신청','https://www.data.go.kr/data/15077093/openapi.do'):'')+'</div>':''}
-    <details><summary>공식 사이트에서 직접 찾기</summary><div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div></details>
-    <p role="status">${e(error||(!busy&&done&&!records.length&&!(provider==='data-go-kr'&&portalStatus[providers.dataPortal])?
-      '연결된 제공처에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 World Bank 지표를 조회하지 못했습니다.':''))}</p>
-    ${matches?`<div class="workflow-board catalog-results">${matches}</div>`:''}`);
+    <details class="catalog-portals"><summary>공식 사이트에서 직접 찾기</summary><div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div></details>
+    <p class="catalog-status" role="status">${e(status)}</p>
+    ${matches?`<div class="workflow-board catalog-results">${matches}</div>`:''}</section>`;
 }
 
 export function requirementsPanel(items,sources,stale) {

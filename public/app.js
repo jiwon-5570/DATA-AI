@@ -576,9 +576,9 @@ const sourceStorageLabel=source=>source.sample?'시연 자료':source.type==='AP
   source.cloudRef?'Drive 원본':fileSourceTypes.includes(source.type)?'현재 기기 파일':'직접 입력';
 function sourceTable(list,compact=false) {
   if (!list.length) return empty('조건에 맞는 데이터가 없습니다.');
-  return `<div class="table-wrap"><table><thead><tr><th>데이터명</th><th>제공 기관</th><th>분야</th><th>행 수</th><th>매핑 상태</th>${compact?'':'<th>관리</th>'}</tr></thead><tbody>${list.map(source=>{
+  return `<div class="table-wrap"><table class="data-source-table"><thead><tr><th scope="col">데이터명</th><th scope="col">제공 기관</th><th scope="col">분야</th><th scope="col" class="source-row-count">행 수</th><th scope="col" class="source-mapping-col">매핑 상태</th>${compact?'':'<th scope="col" class="source-manage-col">관리</th>'}</tr></thead><tbody>${list.map(source=>{
     const count=Object.values(sourceMapping(source)).filter(Boolean).length;
-    return `<tr><td><button type="button" class="text-button source-button" data-source="${escape(source.id)}">${escape(source.name)}</button><div>${badge(source.type,'blue')} ${escape(source.dataset||legacyPreview(source)?datasetRange(source):sourceStorageLabel(source))}${staleDataset(source)?badge('갱신 필요','orange'):''}</div></td><td>${escape(source.provider)}</td><td>${escape(source.category)}</td><td>${datasetRowCount(source).toLocaleString('ko-KR')}</td><td>${badge(count?'매핑 '+count+'개':'확인 필요',count?'teal':'orange')}</td>${compact?'':`<td><button type="button" class="text-button" data-source="${escape(source.id)}">상세 보기</button></td>`}</tr>`;
+    return `<tr><td><button type="button" class="text-button source-button" data-source="${escape(source.id)}">${escape(source.name)}</button><div class="source-row-meta">${badge(source.type,'blue')} <span>${escape(source.dataset||legacyPreview(source)?datasetRange(source):sourceStorageLabel(source))}</span>${staleDataset(source)?badge('갱신 필요','orange'):''}</div></td><td>${escape(source.provider)}</td><td>${escape(source.category)}</td><td class="source-row-count">${datasetRowCount(source).toLocaleString('ko-KR')}</td><td class="source-mapping-col">${badge(count?'매핑 '+count+'개':'확인 필요',count?'teal':'orange')}</td>${compact?'':`<td class="source-manage-col"><button type="button" class="text-button" data-source="${escape(source.id)}">상세 보기</button></td>`}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
 function filteredSources() {
@@ -596,7 +596,7 @@ function dataHub() {
     const options=compatibleAnalyses(source,projectMenu(item).map(menu=>menu.id));
     return options.length?[{project:item,source,options}]:[];
   })).slice(0,24);
-  return `${heading(project?'데이터 및 근거자료':'데이터 보관함','프로젝트에 사용할 자료를 등록하고 열 매핑을 확인하세요.',action('CSV·Excel 분석','tabular-analysis')+action('데이터 등록','register',{icon:'plus',primary:true}))}
+  return `<div class="data-hub">${heading(project?'데이터 및 근거자료':'데이터 보관함','프로젝트에 사용할 자료를 등록하고 열 매핑을 확인하세요.',action('CSV·Excel 분석','tabular-analysis')+action('데이터 등록','register',{icon:'plus',primary:true}))}
   ${project?requirementsPanel(requirementsOf(project),visible,staleDataset):''}${catalogPanel(catalogState,Boolean(project),project?requirementsOf(project):[],Boolean(project&&state.config.claudeReady))}
   ${activeProfile()?.type==='sample'?'':workCard('파일 저장소','<div data-cloud-summary></div><div data-cloud-files></div>')}
   ${requirements.length?workCard('활성 기능에 필요한 자료',`<p>${requirements.map(escape).join(' · ')}</p>`):''}
@@ -606,10 +606,10 @@ function dataHub() {
     ['전체 데이터',visible.length,'database','blue'],['API 연동',visible.filter(source=>source.type==='API').length,'link','teal'],
     ['파일 데이터',visible.filter(source=>fileSourceTypes.includes(source.type)).length,'report','violet'],
     ['직접 입력',visible.filter(source=>source.type==='직접 입력').length,'layers','orange']
-  ].map(([label,count,glyph,tone])=>`<article class="card stat"><div class="stat-top"><span>${label}</span><div class="tile ${tone}">${icon(glyph,20)}</div></div><strong>${count}<small>개</small></strong></article>`).join('')}</div>
+  ].map(([label,count,glyph,tone])=>`<article class="card stat data-stat"><span class="tile ${tone}">${icon(glyph,20)}</span><div><span class="data-stat-label">${label}</span><strong>${count}<small>개</small></strong></div></article>`).join('')}</div>
   ${section('등록 데이터',`<div class="data-controls"><div class="tabs">${[['all','전체'],['api','API'],['file','파일'],['dataset','데이터셋'],['manual','직접 입력']].map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${state.filter===key}">${label}</button>`).join('')}</div>
   <label class="search">${icon('search',17)}<input type="search" id="search" placeholder="데이터명, 제공 기관, 분야 검색" value="${escape(state.search)}" aria-label="데이터 검색"></label></div>
-  <div id="source-list">${sourceTable(filteredSources())}</div>`,`<span class="muted" id="visible-count">${filteredSources().length}건</span>`)}`;
+  <div id="source-list">${sourceTable(filteredSources())}</div>`,`<span class="muted" id="visible-count">${filteredSources().length}건</span>`)}</div>`;
 }
 function staleDataset(source,visited=new Set()) {
   if(legacyPreview(source)) return true;

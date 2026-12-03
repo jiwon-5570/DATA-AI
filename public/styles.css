@@ -430,6 +430,52 @@ dialog>p,dialog>.form-actions{padding:13px 16px}
 @container project-progress (max-width:680px){.progress-widgets{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container project-progress (max-width:450px){.progress-widgets{grid-template-columns:minmax(0,1fr)}}
 .catalog-results{margin-top:14px}
+.catalog-panel{container:catalog-panel / inline-size}
+.catalog-panel .catalog-search-form{grid-template:"query provider auth region year format submit" auto /
+  minmax(200px,2fr) minmax(134px,1fr) minmax(112px,.8fr) minmax(124px,1fr) minmax(94px,.65fr) minmax(112px,.78fr) auto;
+  align-items:end;gap:10px;padding:0}
+.catalog-query{grid-area:query}.catalog-provider{grid-area:provider}.catalog-auth{grid-area:auth}
+.catalog-region{grid-area:region}.catalog-year{grid-area:year}.catalog-format{grid-area:format}.catalog-submit{grid-area:submit}
+.catalog-search-form label{min-width:0}
+.catalog-search-form :is(input,select,.catalog-submit){min-height:39px}
+.catalog-submit{justify-self:stretch;white-space:normal;word-break:keep-all}
+.catalog-submit svg{flex:none}
+.catalog-support{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-top:12px}
+.catalog-support .note,.catalog-portals summary,.catalog-status{font-size:.81rem;line-height:1.5}
+.catalog-portals{margin-top:8px;padding-top:8px;border-top:1px solid #e8eef4}
+.catalog-portals summary{width:fit-content;color:#294b6b}
+.catalog-portals .form-actions{margin-top:8px}
+.catalog-status:not(:empty){margin-top:10px;color:var(--muted)}
+.data-hub>.page-head{align-items:center}
+.data-stats{gap:12px;margin-bottom:16px}
+.data-stat{display:grid;min-width:0;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:11px}
+.data-stat-label{display:block;color:var(--muted);font-size:.8rem;word-break:keep-all}
+.data-stat strong{display:block;margin-top:3px;color:#132c48;font-size:clamp(1.25rem,2vw,1.8rem);line-height:1.15;font-variant-numeric:tabular-nums}
+.data-hub .data-controls{gap:8px 14px;padding-inline:16px}
+.data-hub .data-controls .tabs{flex-wrap:wrap}
+.data-hub .search{flex:0 1 16rem;min-width:0}
+.data-hub .search input{width:100%;min-width:0}
+.data-hub .search svg{flex:none}
+.data-source-table{min-width:660px;table-layout:fixed}
+.data-source-table th,.data-source-table td{padding-inline:16px}
+.data-source-table tr>:first-child{width:34%}
+.data-source-table td:not(.source-row-count,.source-mapping-col,.source-manage-col),
+.data-source-table .source-button{white-space:normal;overflow-wrap:anywhere;word-break:keep-all}
+.source-row-count{width:5.8rem;text-align:right;font-variant-numeric:tabular-nums}
+.source-mapping-col{width:7.4rem;text-align:center}
+.source-manage-col{width:6.4rem;text-align:center}
+.source-row-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;margin-top:4px;color:var(--muted);font-size:.75rem}
+.source-row-meta .badge{margin:0}
+@container catalog-panel (max-width:1020px){
+  .catalog-panel .catalog-search-form{grid-template-areas:"query query provider auth" "region year format submit";
+    grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@container catalog-panel (max-width:570px){
+  .catalog-panel .catalog-search-form{grid-template-areas:"query query" "provider auth" "region year" "format submit";
+    grid-template-columns:repeat(2,minmax(0,1fr))}
+  .catalog-submit{padding-inline:7px}
+}
+@media(max-width:700px){.data-hub .data-controls .search{flex-basis:100%}}
 .workflow-node .btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .workflow-node .table-wrap{min-width:0}
 .studio-outline{display:grid;gap:8px;padding-inline-start:1.75rem}.studio-outline .btn{margin:2px}.studio-radar{margin:1rem 0}.studio-radar canvas{display:block;max-width:100%;height:auto}.studio-radar-key{display:flex;flex-wrap:wrap;gap:8px 22px;padding-inline-start:1.5rem}.studio-radar-key li:nth-child(1)::marker{color:#185995}.studio-radar-key li:nth-child(2)::marker{color:#11796b}.studio-radar-key li:nth-child(3)::marker{color:#974791}.studio-radar-key li:nth-child(4)::marker{color:#ad4c18}.studio-radar-key li:nth-child(5)::marker{color:#424f8a}.studio-radar-key li:nth-child(6)::marker{color:#536118}

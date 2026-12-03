@@ -456,8 +456,16 @@ dialog>p,dialog>.form-actions{padding:13px 16px}
 .data-hub .search{flex:0 1 16rem;min-width:0}
 .data-hub .search input{width:100%;min-width:0}
 .data-hub .search svg{flex:none}
+.data-hub #source-list{padding:0 16px 16px}
+.data-hub #source-list .table-wrap{border:1px solid #c6d4e2;border-radius:8px}
 .data-source-table{min-width:660px;table-layout:fixed}
 .data-source-table th,.data-source-table td{padding-inline:16px}
+.data-source-table thead th{background:#244464;color:#fff;border-bottom:1px solid #193753}
+.data-source-table thead th+th{border-inline-start:1px solid #496784}
+.data-source-table tbody td{background:#fff;border-bottom-color:#d7e1ec}
+.data-source-table tbody td+td{border-inline-start:1px solid #e4ebf3}
+.data-source-table tbody tr:nth-child(even) td{background:#f6f8fb}
+.data-source-table tbody tr:is(:hover,:focus-within) td{background:#e9f2fb}
 .data-source-table tr>:first-child{width:34%}
 .data-source-table td:not(.source-row-count,.source-mapping-col,.source-manage-col),
 .data-source-table .source-button{white-space:normal;overflow-wrap:anywhere;word-break:keep-all}

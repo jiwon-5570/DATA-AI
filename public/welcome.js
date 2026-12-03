@@ -4,6 +4,32 @@ export const examples = [
   {label:'소상공인 입지 분석', question:'소형 카페를 열 후보 상권 두 곳을 데이터로 비교하고 싶어요.', title:'두 후보 상권의 카페 입지 조건 비교', missing:['시간대별 유동인구','기존 카페와 경쟁 점포 분포','임대료와 영업일·시간'], how:'같은 거리 범위와 기간으로 후보 상권을 맞춰 유동인구와 경쟁 점포 밀도를 비교한 뒤 고정비를 검토합니다.', output:'후보 상권 비교표와 현장 조사 목록'}
 ];
 
+export const landingPrompts = [
+  '지역별 인구 변화의 원인을 분석하고 싶어요.',
+  '새로운 사업 아이디어를 데이터로 검증하고 싶어요.',
+  '보유한 데이터에서 해결 가능한 문제를 찾고 싶어요.',
+  '대학생의 통학 환경을 분석하고 싶어요.',
+  '소상공인의 최적 입지를 찾고 싶어요.'
+];
+
+const sourceNodes=[['인구·사회','users'],['경제·산업','chart'],['교육·연구','report'],['공간·시설','map'],['환경·에너지','heat'],['기타 데이터','database']];
+const outcomeNodes=[['문제 발굴','search'],['해결방안 도출','layers'],['아이디어 구체화','ai'],['데이터 기반 의사결정','check']];
+
+function networkLines(count,outgoing=false) {
+  const paths=Array.from({length:count},(_,index)=>{
+    const y=(index+.5)*300/count;
+    const path=outgoing?`M0 150 C42 150 57 ${y} 100 ${y}`:`M0 ${y} C43 ${y} 58 150 100 150`;
+    return `<path class="landing-network-line" d="${path}" vector-effect="non-scaling-stroke"/>
+      <path class="landing-network-pulse" d="${path}" pathLength="100" style="--flow-delay:${(outgoing?2:0)+index*.28}s" vector-effect="non-scaling-stroke"/>`;
+  }).join('');
+  return `<svg class="landing-network-lines landing-network-lines--${outgoing?'out':'in'}" viewBox="0 0 100 300" preserveAspectRatio="none" aria-hidden="true" focusable="false">${paths}</svg>`;
+}
+
+const landingWave=`<svg class="landing-wave" viewBox="0 0 1400 112" preserveAspectRatio="none" aria-hidden="true" focusable="false">${Array.from({length:8},(_,index)=>{
+  const y=25+index*8;
+  return `<path d="M0 ${y+14} C190 ${y-28} 300 ${y-28} 474 ${y+9} S756 ${y+42} 933 ${y+3} S1190 ${y-23} 1400 ${y+7}" style="--wave-delay:${index*-.37}s" vector-effect="non-scaling-stroke"/>`;
+}).join('')}</svg>`;
+
 export function starterPlan(question) {
   if (/싱크\s*홀|땅꺼짐|지반\s*(?:침하|함몰)/i.test(question)) {
     return {
@@ -63,31 +89,55 @@ export function welcomeViews({escape, icon, action}) {
     ['보유 자료',profile.materials?.join(' · ')],['AI와 함께할 작업',profile.workflow?.join(' · ')]
   ];
   function home({demo}) {
-    return `<div class="welcome-header">${brand}<div><a class="btn" href="#account">${workspaceLabel}</a></div></div>
-      <div class="welcome-content">
+    const nodes=(items,kind,label)=>`<ul class="landing-nodes landing-nodes--${kind}" aria-label="${label}">${items.map(([name,glyph],index)=>
+      `<li style="--flow-delay:${(kind==='outcomes'?2.8:0)+index*.28}s">${icon(glyph,15)}<span>${name}</span></li>`).join('')}</ul>`;
+    const caseExample=(index,category,description,glyph)=>`<li><button type="button" class="landing-case" data-action="welcome-local" data-welcome-example="${index}" ${demo.busy?'disabled':''}>
+      <span class="landing-row-icon">${icon(glyph,20)}</span><span class="landing-case-copy"><strong>${examples[index].label}</strong><small>${category} · 무료 체험</small><span>${description}</span></span>${icon('chevron',18)}
+    </button></li>`;
+    return `<div class="welcome-landing" data-motion="${demo.motionPaused?'paused':'running'}">
+      <header class="landing-header"><div class="landing-container">${brand}<a class="landing-account" href="#account">${workspaceLabel}${icon('chevron',16)}</a></div></header>
+      <div class="landing-container">
         <section class="welcome-hero">
           <div class="welcome-intro">
-            <h1><span>데이터의 연결을 넘어,</span><strong>새로운 가능성의 발견으로</strong></h1>
-            <p>질문이나 아이디어를 입력하면 AI가 필요한 데이터와 분석 방법을 제안해요. 보유한 자료를 연결해 해결할 수 있는 과제를 찾고, 분석 결과를 바탕으로 다음 단계를 정해 보세요.</p>
-            <a class="welcome-secondary" href="#account">${workspaceLabel}</a>
+            <h1 id="home-title" tabindex="-1"><span>데이터의 연결을 넘어,</span> <strong>새로운 가능성의 발견으로</strong></h1>
+            <p>흩어진 데이터를 연결하고, AI와 함께 새로운 문제와 기회를 발견하는 데이터 기반 문제 해결 플랫폼입니다.</p>
           </div>
-          <div class="welcome-demo card">
-            <div class="form-actions">${action('보유 데이터에서 시작','welcome-data-start')}<a class="btn" href="#projects">기존 프로젝트 이어서</a></div>
-            <form id="welcome-demo" class="welcome-form">
-              <label for="welcome-question">${icon('ai',21)} 어떤 문제를 해결하고 싶나요?</label>
-              <textarea id="welcome-question" name="question" rows="3" ${demo.busy?'readonly':''} maxlength="1000" required placeholder="예: 대학생의 통학 시간이 수업 지각과 관련 있는지 알아보고 싶어요.">${escape(demo.question)}</textarea>
-              <div class="welcome-examples" aria-label="체험 예시">${examples.map((example,index)=>`<button class="btn" type="button" data-welcome-example="${index}" ${demo.busy?'disabled':''}>${escape(example.label)}</button>`).join('')}</div>
-              <div class="welcome-demo-footer"><span>${demo.busy?'AI 제안을 요청하고 있어요.':'무료 체험'}</span><button class="btn primary" type="submit" ${demo.busy?'disabled':''}>${demo.busy?'탐색 중…':'AI 탐색하기'}</button></div>
+          <div class="landing-flow" data-busy="${Boolean(demo.busy)}">
+            <form id="welcome-demo" class="landing-composer" aria-busy="${Boolean(demo.busy)}">
+              <label for="welcome-question">${icon('ai',19)} 어떤 문제를 해결하고 싶나요?</label>
+              <textarea id="welcome-question" name="question" rows="3" ${demo.busy?'readonly':''} maxlength="1000" required placeholder="${landingPrompts[0]}">${escape(demo.question)}</textarea>
+              <div class="landing-example-picks" aria-label="예시 질문">${examples.map((example,index)=>`<button type="button" data-welcome-example="${index}" ${demo.busy?'disabled':''}>${escape(example.label)}</button>`).join('')}</div>
+              <div class="landing-submit"><span>${demo.busy?'AI 분석 요청 중':'무료 체험'}</span>
+                <button class="btn primary" type="submit" ${demo.busy?'disabled':''}>${demo.busy?'<span class="landing-spinner" aria-hidden="true"></span> 탐색 중…':'AI 탐색하기 '+icon('chevron',15)}</button></div>
             </form>
+            ${nodes(sourceNodes,'sources','연결할 데이터')}${networkLines(sourceNodes.length)}
+            <span class="landing-mobile-direction" aria-hidden="true">${icon('chevron',17)}</span>
+            ${networkLines(outcomeNodes.length,true)}${nodes(outcomeNodes,'outcomes','탐색으로 할 수 있는 작업')}
+            <div class="landing-flow-note"><small>데이터가 분석으로 이어지는 과정을 보여주는 예시입니다.</small>
+              <button type="button" class="landing-motion" data-action="welcome-motion" aria-pressed="${Boolean(demo.motionPaused)}">모션 일시정지</button></div>
           </div>
         </section>
         <div class="welcome-result" id="welcome-result" aria-live="polite" tabindex="-1">${demo.result?result(demo):''}</div>
-        <section class="welcome-paths" aria-label="탐색 방식">
-          <article><span class="tile blue">${icon('search',20)}</span><div><h2>질문에서 시작</h2><p>필요한 데이터와 검증 방법을 정리해 조사 계획을 만듭니다.</p></div></article>
-          <article><span class="tile teal">${icon('database',20)}</span><div><h2>보유 데이터에서 시작</h2><p>파일이나 API를 연결하고 현재 자료로 조사할 수 있는 과제를 찾습니다.</p></div></article>
-          <article><span class="tile violet">${icon('map',20)}</span><div><span class="badge violet">예시 프로필</span><h2>CITY TWIN AI</h2><small>대구광역시 남구 · 공공행정</small><p>지역 데이터를 기반으로 행정 문제를 발견하고, AI와 함께 분석 및 정책 프로젝트를 발전시키는 공공행정 특화 워크스페이스입니다.</p>${action('예시 프로필 보기','open-sample-profile')}</div></article>
+        ${landingWave}
+        <section class="landing-start" aria-label="작업 시작 방식">
+          <button type="button" class="landing-start-option" data-action="welcome-data-start"><span class="landing-row-icon">${icon('database',21)}</span>
+            <span><strong>보유 데이터에서 시작</strong><small>파일이나 API를 연결해 분석할 과제를 찾습니다.</small></span>${icon('chevron',18)}</button>
+          <a class="landing-start-option" href="#account"><span class="landing-row-icon">${icon('layers',21)}</span>
+            <span><strong>기존 프로젝트 이어서</strong><small>저장한 프로젝트를 열고 작업을 이어갑니다.</small></span>${icon('chevron',18)}</a>
         </section>
-      </div>`;
+        <section class="landing-cases" aria-labelledby="landing-cases-title">
+          <h2 id="landing-cases-title">활용 예시</h2>
+          <ul>
+            <li><button type="button" class="landing-case" data-action="open-sample-profile">
+              <span class="landing-row-icon">${icon('city',20)}</span><span class="landing-case-copy"><strong>CITY TWIN AI</strong><small>대구광역시 남구 · 공공행정 예시 프로필</small>
+              <span>지역 데이터를 연결해 행정 문제를 발굴하고 정책·예산을 시뮬레이션합니다.</span></span>${icon('chevron',18)}
+            </button></li>
+            ${caseExample(1,'교육·연구','통학 시간과 교통수단이 수업 도착 시간과 어떤 관련이 있는지 살펴봅니다.','report')}
+            ${caseExample(2,'시장·상권','유동인구, 경쟁 점포, 임대료로 후보 상권을 비교합니다.','map')}
+          </ul>
+        </section>
+      </div>
+    </div>`;
   }
   function account(auth={mode:'login',busy:false,error:'',user:null}) {
     const signup=auth.mode==='signup';

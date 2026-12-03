@@ -1,4 +1,4 @@
-import {cityTwinProject, examples, starterPlan, welcomeViews, welcomeTopics} from './welcome.js';
+import {cityTwinProject, examples, landingPrompts, starterPlan, welcomeViews, welcomeTopics} from './welcome.js';
 import {stages, solutionFields, researchState, joinEvidence, stageStatus, draftSolution, researchMarkdown} from './research.js';
 import {topics, sampleSources, dataset, metric, formatNumber as fmt, parseRows, columns, csvQuote, fieldLabels, sourceMapping, numericColumns, getSourceData, decodeTable} from './data.js';
 import {mountMap} from './map.js';
@@ -78,6 +78,25 @@ const state = {
   assistant:{open:false,busy:false,preferences:{enabled:assistantPreferences?.enabled!==false},conversations:assistantConversations&&typeof assistantConversations==='object'?assistantConversations:{},wallet:assistantWallet}
 };
 const activeProfile = () => state.workspace.profiles.find(item=>item.id===state.activeProfileId&&canOpen(item))??null;
+const landingReducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+let landingHintTimer,landingHintIndex=0;
+function syncLandingMotion() {
+  clearTimeout(landingHintTimer);
+  if(state.page!=='home') return;
+  const landing=$('#main')?.querySelector('.welcome-landing');
+  if(!landing) return;
+  const paused=state.demo.motionPaused||document.hidden||landingReducedMotion?.matches;
+  landing.dataset.motion=paused?'paused':'running';
+  const input=landing.querySelector('#welcome-question');
+  if(paused||state.demo.busy||state.demo.typing||!input||input.value) return;
+  input.placeholder=landingPrompts[landingHintIndex];
+  landingHintTimer=setTimeout(()=>{
+    landingHintIndex=(landingHintIndex+1)%landingPrompts.length;
+    syncLandingMotion();
+  },3800);
+}
+document.addEventListener('visibilitychange',syncLandingMotion);
+landingReducedMotion?.addEventListener('change',syncLandingMotion);
 const activeProject = () => activeProfile()?state.workspace.projects.find(item=>item.id===state.activeProjectId&&item.profileId===state.activeProfileId)??null:null;
 let projectSection=null;
 const budgetSections=new Set(['finance','programs','allocation','scenarios','optimization','regional-impact','review']);
@@ -353,6 +372,7 @@ function syncRoute() {
   }
   state.researchId=next==='research'?(id||null):null;
   const previous=state.page;
+  if(next==='account'&&id==='data'&&auth.user&&openWelcomeDataDiscovery()) return;
   state.page=Object.hasOwn(nav,next)||welcomePages.includes(next)?next:
     (next?'dashboard':'home');
   if (state.page==='setup'&&previous!=='setup') {
@@ -1519,9 +1539,11 @@ function render() {
       setup: () => welcome.setup(state.setup.draft,state.setup.step,Boolean(state.profile)&&!state.creatingProfile)
     };
     $('#main').innerHTML=views[state.page]();
+    syncLandingMotion();
     renderFloatingAssistant();
     return;
   }
+  syncLandingMotion();
   renderShell();
   const plan=state.page==='dashboard'?dashboardPlan():null;
   const metrics=plan?dashboardMetrics(plan,researchSources(plan)):null;
@@ -2128,6 +2150,14 @@ function privateProfile() {
   return storage.writeWorkspace(next)?(state.workspace=next,profile):null;
 }
 
+function openWelcomeDataDiscovery() {
+  const profile=privateProfile();
+  if(!profile) return false;
+  state.discovery.mode='data';
+  location.hash=workspaceRoute(profile.id,'discover');
+  return true;
+}
+
 function setTemplate(form,id) {
   const template=projectTemplates[id]||projectTemplates.custom;
   form.elements.projectType.value=id;
@@ -2218,8 +2248,14 @@ document.addEventListener('click',event=>{
   }
   if(act==='welcome-project-draft'&&state.demo.draft) {openProjectDialog(null,state.demo.draft);return;}
   if(act==='welcome-data-start') {
-    const profile=privateProfile();
-    if(profile) {state.discovery.mode='data';location.hash=workspaceRoute(profile.id,'discover');}
+    if(auth.user) openWelcomeDataDiscovery();
+    else location.hash='account/data';
+    return;
+  }
+  if(act==='welcome-motion'&&state.page==='home') {
+    state.demo.motionPaused=!state.demo.motionPaused;
+    item.setAttribute('aria-pressed',String(state.demo.motionPaused));
+    syncLandingMotion();
     return;
   }
   if(act==='project-execution') {openProjectExecution();return;}
@@ -2376,10 +2412,10 @@ document.addEventListener('click',event=>{
   if (welcomeExample!==undefined || act==='welcome-local') {
     const example=examples[Number(welcomeExample??0)];
     if (!example||state.demo.busy) return;
+    if(act==='welcome-local') return runWelcomeDemo(example.question);
     Object.assign(state.demo,{question:example.question,result:null});
     render();
-    if (act==='welcome-local') runWelcomeDemo(example.question);
-    else $('#welcome-question').focus();
+    $('#welcome-question').focus();
     return;
   }
   if (item.dataset.projectId!==undefined) {
@@ -2588,6 +2624,10 @@ document.addEventListener('click',event=>{
   }
 });
 document.addEventListener('input',event=>{
+  if(event.target.id==='welcome-question') {
+    Object.assign(state.demo,{question:event.target.value,typing:true});
+    syncLandingMotion();
+  }
   if (event.target.matches('[data-work-filter]')) for (const row of event.target.closest('section').querySelectorAll('tbody tr')) row.hidden=!row.textContent.toLowerCase().includes(event.target.value.toLowerCase());
   if (event.target.matches('[data-budget-form="allocation"] input')) {
     const model=readBudget();
@@ -3110,7 +3150,11 @@ function advanceSetup() {
   if(draft.storageMode==='개인 클라우드에 저장할래요') {
     state.activeProfileId=profile.id;state.activeProjectId=null;state.profile=profile;
     location.hash=auth.user?'profile':'account';
-  } else location.hash=workspaceRoute(profile.id,'home');
+  } else {
+    const discover=location.hash==='#setup/data';
+    if(discover) state.discovery.mode='data';
+    location.hash=workspaceRoute(profile.id,discover?'discover':'home');
+  }
 }
 
 async function runWelcomeDemo(question) {
@@ -3122,7 +3166,9 @@ async function runWelcomeDemo(question) {
   Object.assign(demo,{question,busy:requestAI,result:starter,starter,draft:projectDraft(question,starter),local:Boolean(example?.local),
     engine:example?'예시 분석 계획':'기본 탐색 가이드',status:requestAI?'기본 계획을 먼저 표시했어요. AI 제안이 도착하면 이 결과가 갱신됩니다.':''});
   render();
-  $('#welcome-result')?.focus();
+  const resultPanel=$('#welcome-result');
+  resultPanel?.focus({preventScroll:true});
+  resultPanel?.scrollIntoView?.({behavior:landingReducedMotion?.matches?'instant':'smooth',block:'start'});
   if (!requestAI) return;
   try {
     const response=await fetch('/api/discover',{method:'POST',headers:{'content-type':'application/json'},
@@ -3158,7 +3204,8 @@ async function submitAuth(form) {
     const payload=await response.json();
     if (!response.ok||!payload.user) throw new Error(payload.error||'계정 요청에 실패했습니다.');
     try {localStorage.setItem('data-ai-session-change',crypto.randomUUID());} catch { /* The account binding is also enforced by the Worker. */ }
-    location.hash=mode==='signup'?'setup':'projects';
+    const dataIntent=location.hash==='#account/data';
+    location.hash=mode==='signup'?(dataIntent?'setup/data':'setup'):(dataIntent?'account/data':'projects');
     location.reload();
   } catch(error) {
     auth.error=error.message;

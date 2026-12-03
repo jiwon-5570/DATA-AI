@@ -57,8 +57,37 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   assert.match(show(personal,blank,'simulation'),/사용할 수 없는 프로젝트 기능/);
   location.hash='#home';
   listeners.hashchange();
+  const landing=element('#main').innerHTML;
+  const header=landing.match(/<header class="landing-header">([\s\S]*?)<\/header>/)?.[1];
+  assert.equal(header?.match(/href="/g)?.length,2);
+  assert.match(header,/href="#home"[\s\S]*href="#account">내 작업공간 가기/);
+  assert.match(landing,/데이터의 연결을 넘어,[\s\S]*새로운 가능성의 발견으로/);
+  assert.match(landing,/landing-nodes--sources[\s\S]*인구·사회[\s\S]*landing-nodes--outcomes[\s\S]*데이터 기반 의사결정/);
+  assert.match(landing,/data-action="welcome-data-start"[\s\S]*href="#account"[\s\S]*기존 프로젝트 이어서/);
+  assert.match(landing,/data-action="open-sample-profile"[\s\S]*data-action="welcome-local" data-welcome-example="1"[\s\S]*data-welcome-example="2"/);
+  const OriginalElement=globalThis.Element;
+  class TestButton {
+    constructor(action) {this.dataset={action};}
+    closest() {return this;}
+    hasAttribute() {return false;}
+    matches() {return false;}
+  }
+  globalThis.Element=TestButton;
+  try {
+    listeners.click({target:new TestButton('welcome-data-start')});
+    assert.equal(location.hash,'account/data');
+    location.hash='#account/data';
+    listeners.hashchange();
+    assert.match(element('#main').innerHTML,/id="login-form"/);
+    assert.doesNotMatch(element('#main').innerHTML,/welcome-landing/);
+    listeners.click({target:new TestButton('auth-signup')});
+    assert.match(element('#main').innerHTML,/id="signup-form"/);
+  } finally {globalThis.Element=OriginalElement;}
+  location.hash='#home';
+  listeners.hashchange();
   const submit=()=>listeners.submit({target:{id:'welcome-demo',elements:{question:{value:'싱크홀을 미리 예측하고 싶어'}}},preventDefault(){}});
   const pending=submit();
+  assert.match(element('#main').innerHTML,/class="landing-flow" data-busy="true"/);
   assert.match(element('#main').innerHTML,/싱크홀 위험 구간의 점검 우선순위/);
   assert.match(element('#main').innerHTML,/프로젝트 초안 검토/);
   assert.match(element('#main').innerHTML,/AI 제안이 도착하면/);
@@ -68,6 +97,7 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   const retry=submit();
   reply(Response.json({plans:[{title:'도로 구간 점검 계획',missing:['신고 이력'],how:'시점별 비교',output:'점검표'}]}));
   await retry;
+  assert.match(element('#main').innerHTML,/class="landing-flow" data-busy="false"/);
   assert.match(element('#main').innerHTML,/AI 분석 제안[\s\S]*도로 구간 점검 계획/);
   assert.doesNotMatch(element('#main').innerHTML,/다시 탐색할 수 있습니다/);
 });

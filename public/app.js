@@ -85,7 +85,7 @@ function syncLandingMotion() {
   if(state.page!=='home') return;
   const landing=$('#main')?.querySelector('.welcome-landing');
   if(!landing) return;
-  const paused=state.demo.motionPaused||document.hidden||landingReducedMotion?.matches;
+  const paused=document.hidden||landingReducedMotion?.matches;
   landing.dataset.motion=paused?'paused':'running';
   const input=landing.querySelector('#welcome-question');
   if(paused||state.demo.busy||state.demo.typing||!input||input.value) return;
@@ -2250,12 +2250,6 @@ document.addEventListener('click',event=>{
   if(act==='welcome-data-start') {
     if(auth.user) openWelcomeDataDiscovery();
     else location.hash='account/data';
-    return;
-  }
-  if(act==='welcome-motion'&&state.page==='home') {
-    state.demo.motionPaused=!state.demo.motionPaused;
-    item.setAttribute('aria-pressed',String(state.demo.motionPaused));
-    syncLandingMotion();
     return;
   }
   if(act==='project-execution') {openProjectExecution();return;}

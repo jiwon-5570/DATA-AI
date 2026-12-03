@@ -94,7 +94,7 @@ export function welcomeViews({escape, icon, action}) {
     const caseExample=(index,category,description,glyph)=>`<li><button type="button" class="landing-case" data-action="welcome-local" data-welcome-example="${index}" ${demo.busy?'disabled':''}>
       <span class="landing-row-icon">${icon(glyph,20)}</span><span class="landing-case-copy"><strong>${examples[index].label}</strong><small>${category} · 무료 체험</small><span>${description}</span></span>${icon('chevron',18)}
     </button></li>`;
-    return `<div class="welcome-landing" data-motion="${demo.motionPaused?'paused':'running'}">
+    return `<div class="welcome-landing">
       <header class="landing-header"><div class="landing-container">${brand}<a class="landing-account" href="#account">${workspaceLabel}${icon('chevron',16)}</a></div></header>
       <div class="landing-container">
         <section class="welcome-hero">
@@ -102,7 +102,7 @@ export function welcomeViews({escape, icon, action}) {
             <h1 id="home-title" tabindex="-1"><span>데이터의 연결을 넘어,</span> <strong>새로운 가능성의 발견으로</strong></h1>
             <p>흩어진 데이터를 연결하고, AI와 함께 새로운 문제와 기회를 발견하는 데이터 기반 문제 해결 플랫폼입니다.</p>
           </div>
-          <div class="landing-flow" data-busy="${Boolean(demo.busy)}">
+          <div class="landing-flow" data-busy="${Boolean(demo.busy)}" role="group" aria-label="데이터 연결 및 분석 흐름 예시">
             <form id="welcome-demo" class="landing-composer" aria-busy="${Boolean(demo.busy)}">
               <label for="welcome-question">${icon('ai',19)} 어떤 문제를 해결하고 싶나요?</label>
               <textarea id="welcome-question" name="question" rows="3" ${demo.busy?'readonly':''} maxlength="1000" required placeholder="${landingPrompts[0]}">${escape(demo.question)}</textarea>
@@ -113,8 +113,6 @@ export function welcomeViews({escape, icon, action}) {
             ${nodes(sourceNodes,'sources','연결할 데이터')}${networkLines(sourceNodes.length)}
             <span class="landing-mobile-direction" aria-hidden="true">${icon('chevron',17)}</span>
             ${networkLines(outcomeNodes.length,true)}${nodes(outcomeNodes,'outcomes','탐색으로 할 수 있는 작업')}
-            <div class="landing-flow-note"><small>데이터가 분석으로 이어지는 과정을 보여주는 예시입니다.</small>
-              <button type="button" class="landing-motion" data-action="welcome-motion" aria-pressed="${Boolean(demo.motionPaused)}">모션 일시정지</button></div>
           </div>
         </section>
         <div class="welcome-result" id="welcome-result" aria-live="polite" tabindex="-1">${demo.result?result(demo):''}</div>

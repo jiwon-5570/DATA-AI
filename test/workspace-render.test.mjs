@@ -107,7 +107,7 @@ test('홈 탐색 API는 화면에 필요한 필드만 제공하는 Claude 응답
   try {
     globalThis.fetch=async (_url,options)=>{
       const request=JSON.parse(options.body);
-      assert.equal(request.max_tokens,620);
+      assert.equal(request.max_tokens,1200);
       assert.deepEqual(JSON.parse(request.messages[0].content),{question:'싱크홀을 미리 예측하고 싶어'});
       return Response.json({content:[{type:'text',text:JSON.stringify({plans:[
         {title:'도로 점검',missing:['신고 이력'],how:'구간별 비교',output:'점검표'}

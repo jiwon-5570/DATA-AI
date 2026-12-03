@@ -67,7 +67,7 @@ export function welcomeViews({escape, icon, action}) {
       <div class="welcome-content">
         <section class="welcome-hero">
           <div class="welcome-intro">
-            <h1>데이터로 문제를 풀고<br><strong>아이디어를 구체화하세요.</strong></h1>
+            <h1>데이터의 연결을 넘어,<br><strong>새로운 가능성의 발견으로</strong></h1>
             <p>질문이나 아이디어를 입력하면 AI가 필요한 데이터와 분석 방법을 제안해요. 보유한 자료를 연결해 해결할 수 있는 과제를 찾고, 분석 결과를 바탕으로 다음 단계를 정해 보세요.</p>
             <a class="welcome-secondary" href="#account">${workspaceLabel}</a>
           </div>

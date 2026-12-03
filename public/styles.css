@@ -277,7 +277,14 @@ dialog>p,dialog>.form-actions{padding:13px 16px}
 .method-list button{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;text-align:left;padding:11px;border:1px solid #d6e3f0;border-radius:9px;background:#f8fbff;color:#26415b}
 .method-list button:hover{border-color:#71aade;background:#eaf4ff}
 .method-list small{display:block;color:#607691;margin-top:3px}
-#auth-fields{display:grid;gap:8px}
+#auth-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:end;gap:10px}
+#auth-fields:has(>label:first-child+label[hidden]+label[hidden])>label:first-child{grid-column:1/-1}
+.api-response-settings{padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.api-response-settings summary{cursor:pointer;color:#345670;font-size:.84rem;font-weight:700}
+.api-response-settings .form-grid{margin-top:8px}
+#register-preview:empty{display:none}
+#register-preview .table-wrap{max-height:160px}
+@media(max-width:520px){#auth-fields{grid-template-columns:1fr}}
 #toast{position:fixed;z-index:5;bottom:17px;right:17px;max-width:calc(100vw - 34px);background:#123b58;color:#fff;border-radius:9px;padding:11px 15px;box-shadow:0 6px 20px #112b4750;font-size:.88rem}
 .assistant-preferences{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;padding:18px;margin-bottom:16px}
 .assistant-preferences>div:first-child{display:flex;align-items:center;gap:12px}.assistant-preferences h2{font-size:1.03rem}.assistant-preferences p{margin-top:4px;color:var(--muted);font-size:.84rem;line-height:1.45}

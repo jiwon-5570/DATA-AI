@@ -23,6 +23,7 @@ export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': [
   '/analysis/profiling.js': ['analysis/profiling.js', 'text/javascript'],
   '/analysis/tabular-engine.js': ['analysis/tabular-engine.js', 'text/javascript'],
   '/analysis/dataset-model.js': ['analysis/dataset-model.js', 'text/javascript'],
+  '/analysis/api-source.js': ['analysis/api-source.js', 'text/javascript'],
   '/analysis/dataset-access.js': ['analysis/dataset-access.js', 'text/javascript'],
   '/analysis/dataset-analysis.js': ['analysis/dataset-analysis.js', 'text/javascript'],
   '/analysis/dataset-query.js': ['analysis/dataset-query.js', 'text/javascript'],

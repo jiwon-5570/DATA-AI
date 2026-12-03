@@ -27,6 +27,7 @@ import {openTabularDialog,supportsAnalysis} from './analysis/tabular-view.js';
 import {buildDataset,canUseInline,datasetColumns,datasetRange,datasetRowCount,legacyPreview,usesReference} from './analysis/dataset-model.js';
 import {createDatasetAccess,runTabularTask} from './analysis/dataset-access.js';
 import {queryWithClaude} from './analysis/dataset-query.js';
+import {apiAuthModes,fetchApiRows} from './analysis/api-source.js';
 import {chartHtml,openExecutionDialog,executionKey} from './analysis/project-execution.js';
 import {projectToolSources,validateProjectPlan} from './analysis/project-tools.js';
 import {acquisitionOf,buildBlock,buildRequirement,editBlocks,predecessorIds,projectDraft,projectLineage,readinessOf,requirementStatus,requirementsOf,saveWorkflowStep,statusOfStep,workflowStates} from './workspace/problem-model.js';
@@ -1942,6 +1943,27 @@ async function submitStorage(form) {
 const csv = collection => collection.map(row=>row.map(csvQuote).join(',')).join('\r\n');
 
 let pendingApi, registerNonce=0, driveSourceRef=null;
+const apiResponseInputs=['endpoint','format','path','auth','secret','param','headerName'];
+const apiSignature=form=>JSON.stringify(apiResponseInputs.map(name=>form.get(name)));
+
+function updateApiAuthFields(form) {
+  const {auth,secret,param,headerName}=form.elements;
+  for(const [input,enabled] of [[secret,auth.value!=='none'],[param,auth.value==='service'],[headerName,auth.value==='header']]) {
+    input.closest('label').hidden=!enabled;
+    input.disabled=!enabled;
+    input.required=enabled;
+  }
+  form.querySelector('#auth-fields').hidden=auth.value==='none';
+}
+
+function clearApiCheck(form) {
+  pendingApi=null;
+  const status=form.querySelector('#register-status');
+  status.textContent='';
+  status.classList.remove('good');
+  form.querySelector('#register-preview').replaceChildren();
+}
+
 function openRegistration(method='') {
   pendingApi=null;
   registerNonce++;
@@ -1955,48 +1977,29 @@ function openRegistration(method='') {
     dialog.innerHTML=`<div class="dialog-head"><div><h2 id="dialog-title">${title}</h2><p>등록 후 항목 매핑과 미리보기를 확인할 수 있습니다.</p></div><button type="button" class="close" data-action="close" aria-label="닫기">×</button></div>
     <form id="register-form" class="form" data-method="${method}"><label>데이터명 <input name="title" required maxlength="100" placeholder="예: 남구 행정동별 인구현황"></label>
     <div class="form-grid"><label>제공 기관 <input name="provider" maxlength="70" placeholder="예: 대구광역시 남구"></label><label>데이터 분야 <select name="category"><option>인구·가구</option><option>복지</option><option>재난·안전</option><option>도시·환경</option><option>기타</option></select></label></div>
-    ${method==='api'?`<label>GET 요청 주소 <input name="endpoint" type="url" required placeholder="https://api.example.org/data"></label>
-      <div class="form-grid"><label>응답 형식 <select name="format"><option>JSON</option><option>CSV</option><option>TSV</option><option>GeoJSON</option><option>XML</option></select></label><label>JSON 배열 경로 <input name="path" maxlength="150" placeholder="예: response.body.items"></label></div>
-      <label>인증 방식 <select name="auth" id="auth-mode"><option value="none">인증 없음</option><option value="service">서비스키</option><option value="bearer">Bearer 토큰</option></select></label>
-      <div id="auth-fields" hidden><label>인증 값 <input type="password" name="secret" autocomplete="off"></label><label id="service-field">쿼리 파라미터 이름 <input name="param" value="serviceKey" maxlength="50"></label></div>
-      <p class="note">브라우저에서 허용된 HTTPS API를 가져옵니다. 인증 값은 요청에만 사용됩니다.</p>`:method==='file'?
+    ${method==='api'?`<label>API 요청 주소 <input name="endpoint" type="url" required placeholder="https://apis.data.go.kr/…"></label>
+      <label>인증 방식 <select name="auth" id="auth-mode"><option value="service">서비스 키 (URL 매개변수)</option><option value="header">API 키 (HTTP 헤더)</option><option value="bearer">Bearer 토큰</option><option value="none">인증 없음</option></select></label>
+      <div id="auth-fields"><label>API 키 또는 토큰 <input type="password" name="secret" autocomplete="off" maxlength="2048" required placeholder="발급받은 키를 붙여 넣으세요"></label>
+        <label>키 매개변수 이름 <input name="param" value="serviceKey" maxlength="50" required></label>
+        <label hidden>키 헤더 이름 <input name="headerName" value="X-API-Key" maxlength="50" disabled></label></div>
+      <details class="api-response-settings"><summary>응답 설정</summary><div class="form-grid">
+        <label>응답 형식 <select name="format"><option value="auto">자동 감지</option><option>JSON</option><option>CSV</option><option>TSV</option><option>GeoJSON</option><option>XML</option></select></label>
+        <label>JSON 배열 경로 <input name="path" maxlength="150" placeholder="예: response.body.items"></label>
+      </div></details>
+      <p class="note">공공데이터포털은 보통 serviceKey, KOSIS는 apiKey를 사용합니다. 키는 제공처 요청에만 사용하며 등록 설정에 저장하지 않습니다.</p>`:method==='file'?
       '<label>파일 <input type="file" name="file" accept=".csv,.tsv,.json,.geojson,.xml" required></label><label>문자 인코딩 <select name="encoding"><option value="auto">자동 감지 (UTF-8 / CP949)</option><option value="utf8">UTF-8</option><option value="cp949">CP949</option></select></label><p class="note">CSV, TSV, JSON, GeoJSON, XML · 최대 2 MB</p>':
       '<label>CSV 형식으로 붙여넣기 <textarea name="rows" rows="5" required maxlength="200000" placeholder="동명,인구수,65세이상&#10;대명1동,9000,2400"></textarea></label>'}
-    <div id="register-status" role="status" class="form-error"></div><div class="form-actions">${action('이전','register')}${method==='api'?action('연결 테스트','test-api',{icon:'link'}):''}<button class="btn primary">${icon('check',17)} 등록하기</button></div></form>`;
+    <div id="register-status" role="status" class="form-error"></div>${method==='api'?'<div id="register-preview"></div>':''}<div class="form-actions">${action('이전','register')}${method==='api'?action('연결 테스트','test-api',{icon:'link'}):''}<button class="btn primary">${icon('check',17)} 등록하기</button></div></form>`;
   }
   if (!dialog.open) dialog.showModal();
   dialog.querySelector('input, .method-list button, .close')?.focus();
 }
 
-async function fetchRows(form) {
-  const url=new URL(form.get('endpoint'));
-  if (url.protocol!=='https:' || url.username || url.password) throw new Error('사용자 정보가 포함되지 않은 HTTPS 주소를 입력해 주세요.');
-  const headers = {};
-  const auth=form.get('auth'), secret=String(form.get('secret')||'').trim();
-  if (auth!=='none' && !secret) throw new Error('인증 값을 입력해 주세요.');
-  if (auth==='bearer') headers.Authorization='Bearer '+secret;
-  if (auth==='service') url.searchParams.set(String(form.get('param')||'serviceKey'),secret);
-  let response;
-  try { response=await fetch(url,{headers,signal:AbortSignal.timeout(9000),referrerPolicy:'no-referrer',credentials:'omit',redirect:'error'}); }
-  catch { throw new Error('연결에 실패했습니다. 주소와 API의 브라우저 CORS 허용 여부를 확인해 주세요.'); }
-  if (!response.ok) throw new Error('API에서 HTTP '+response.status+' 응답을 반환했습니다.');
-  const reader=response.body?.getReader();
-  if (!reader) throw new Error('API에서 응답 본문을 받지 못했습니다.');
-  let bytes=0;
-  const chunks=[];
-  while (true) {
-    const {done,value}=await reader.read();
-    if (done) break;
-    bytes+=value.length;
-    if (bytes>2000000) {await reader.cancel();throw new Error('응답이 2 MB를 넘습니다. API에서 가져올 행을 줄여 주세요.');}
-    chunks.push(value);
-  }
-  const raw=decodeTable(await new Blob(chunks).arrayBuffer());
-  return {rows:parseRows(raw,String(form.get('format')),String(form.get('path'))),raw};
-}
-
 async function register(formElement, test=false) {
+  if(formElement.dataset.loading) return;
+  formElement.dataset.loading='true';
   const method=formElement.dataset.method, form=new FormData(formElement), status=$('#register-status');
+  const signature=method==='api'?apiSignature(form):null;
   const nonce=registerNonce,profileId=state.activeProfileId,projectId=activeProject()?.id,official=registrationCatalog;
   const previous=formElement.dataset.refreshId?state.sources.find(source=>source.id===formElement.dataset.refreshId&&source.type==='API'):null;
   for (const button of formElement.querySelectorAll('button')) button.disabled=true;
@@ -2006,13 +2009,15 @@ async function register(formElement, test=false) {
     let loaded, type;
     if (method==='api') {
       type='API';
-      const signature=JSON.stringify(['endpoint','format','path','auth','secret','param'].map(key=>form.get(key)));
-      loaded=pendingApi?.signature===signature?pendingApi.loaded:await fetchRows(form);
-      if (registerNonce!==nonce || !$('#dialog').open) return;
+      loaded=pendingApi?.signature===signature?pendingApi.loaded:await fetchApiRows(form);
+      if (registerNonce!==nonce || !$('#dialog').open || signature!==apiSignature(new FormData(formElement))) return;
       if (test) {
         pendingApi={signature,loaded};
-        status.textContent='연결 성공 · '+loaded.rows.length+'개 행을 확인했습니다.';
+        const preview=loaded.rows.slice(0,3),keys=columns(preview).slice(0,6).map(({key})=>key);
+        status.textContent='연결 성공 · '+fmt(loaded.rows.length)+'개 행 · '+loaded.format;
         status.classList.add('good');
+        formElement.querySelector('#register-preview').innerHTML=keys.length?
+          workTable(keys,preview.map(row=>keys.map(key=>escape(row[key])))):'';
         return;
       }
     } else if (method==='file') {
@@ -2038,10 +2043,9 @@ async function register(formElement, test=false) {
     const source={...previous,id:previous?.id||crypto.randomUUID(),profileId:state.activeProfileId,visibility:'profile',origin:method,sample:false,
       provenance:{provider:String(form.get('provider')).trim()||'사용자 등록',registeredAt:previous?.createdAt||now,...officialFields},version:(previous?.version||0)+1,createdAt:previous?.createdAt||now,updatedAt:now,
       name,type,category:String(form.get('category')),provider:String(form.get('provider')).trim()||'사용자 등록',rows:loaded.rows,raw:loaded.raw,
-      originalFormat:method==='api'?String(form.get('format')):type, originalName:method==='file'?form.get('file').name:'',
+      originalFormat:method==='api'?loaded.format:type, originalName:method==='file'?form.get('file').name:'',
       ...(driveSourceRef?.nonce===nonce?{cloudRef:driveSourceRef.file}:{}),size:method==='file'?form.get('file').size:new Blob([loaded.raw]).size};
-    if(method==='api') source.api={origin:new URL(form.get('endpoint')).origin,method:'GET',format:String(form.get('format')),path:String(form.get('path')||''),
-      authMode:String(form.get('auth')),lastSuccess:now};
+    if(method==='api') source.api={origin:loaded.origin,method:'GET',format:loaded.format,path:loaded.path,authMode:loaded.authMode,lastSuccess:now};
     if(officialFields&&!source.cloudRef&&ownedProfile()&&cloudSync?.settings().mode==='drive') {
       const extension=String(source.originalFormat).toLowerCase();
       const original=method==='file'?form.get('file'):new Blob([loaded.raw],{type:'application/json'});
@@ -2087,8 +2091,10 @@ async function register(formElement, test=false) {
     else location.hash='data';
     toast('데이터를 등록했습니다.');
   } catch (error) {
-    status.textContent=error instanceof SyntaxError?'JSON 형식을 확인해 주세요.':error.message;
+    if(registerNonce===nonce&&(!signature||signature===apiSignature(new FormData(formElement))))
+      status.textContent=error instanceof SyntaxError?'API 응답의 JSON 형식을 확인해 주세요.':error.message;
   } finally {
+    delete formElement.dataset.loading;
     for (const button of formElement.querySelectorAll('button')) button.disabled=false;
   }
 }
@@ -2237,6 +2243,8 @@ document.addEventListener('click',event=>{
       form.elements.endpoint.value=candidate.api;
       form.elements.format.value='JSON';
       form.elements.path.value='1';
+      form.elements.auth.value='none';
+      updateApiAuthFields(form);
     }
     return;
   }
@@ -2538,7 +2546,12 @@ document.addEventListener('click',event=>{
   if (act==='tabular-analysis') {openFileAnalysis();return;}
   if (act==='dataset-geography') {void prepareGeography(item);return;}
   if (act==='close') {$('#dialog').close();return;}
-  if (act==='test-api') {const form=$('#register-form');if(form.elements.endpoint.reportValidity()) void register(form,true);return;}
+  if (act==='test-api') {
+    const form=$('#register-form');
+    const fields=form.elements;
+    if([fields.endpoint,fields.secret,fields.param,fields.headerName].every(field=>field.reportValidity())) void register(form,true);
+    return;
+  }
   if (act?.startsWith('go-')) {route(act.slice(3));return;}
   if (act==='export') {
     const topic=topicInfo();
@@ -2571,6 +2584,10 @@ document.addEventListener('click',event=>{
     form.elements.format.value=selected.api?.format||selected.originalFormat||'JSON';
     form.elements.path.value=selected.api?.path||'';
     form.elements.endpoint.placeholder=selected.api?.origin?selected.api.origin+'/…':'원본 요청 주소를 다시 입력하세요';
+    if(apiAuthModes.includes(selected.api?.authMode)) {
+      form.elements.auth.value=selected.api.authMode;
+      updateApiAuthFields(form);
+    }
     return;
   }
   if(act==='unlink-project-source'&&activeProject()&&!selected.sample) {
@@ -2618,6 +2635,7 @@ document.addEventListener('click',event=>{
   }
 });
 document.addEventListener('input',event=>{
+  if(event.target.form?.dataset.method==='api'&&apiResponseInputs.includes(event.target.name)) clearApiCheck(event.target.form);
   if(event.target.id==='welcome-question') {
     Object.assign(state.demo,{question:event.target.value,typing:true});
     syncLandingMotion();
@@ -2710,7 +2728,7 @@ document.addEventListener('change',event=>{
     return;
   }
   if (element.id==='auth-mode') {
-    $('#auth-fields').hidden=element.value==='none';$('#service-field').hidden=element.value!=='service';return;
+    updateApiAuthFields(element.form);clearApiCheck(element.form);return;
   }
   if (element.id==='input-mode') {state.planContext=null;selectInput(element.value);}
   else if (element.matches('select[name="topic"]')) {state.topic=element.value;state.unitCost='';state.impact='';}

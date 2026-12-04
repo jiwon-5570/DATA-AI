@@ -1134,6 +1134,9 @@ function studioDashboard(project,linked) {
 }
 
 function workflowNodes(project) {
+  if(Array.isArray(project.moduleConfig?.templateStages)) {
+    return storage.readProject(project.id,'workflow',project.moduleConfig.templateStages.map((step,i)=>({...step,id:'node-'+(i+1),status:'시작 전'})));
+  }
   const steps=projectTemplates[project.workflowTemplateId||project.projectType]?.steps||[];
   return storage.readProject(project.id,'workflow',steps.map((section,index)=>({id:'node-'+(index+1),section,title:projectModules[section].label,status:'시작 전'})));
 }
@@ -2119,17 +2122,24 @@ async function openSampleProfile(reset=false) {
   location.hash=workspaceRoute(instance.profile.id,'home');
 }
 
+const formTemplates=new WeakMap();
+
 function openProjectDialog(project=null,draft=null) {
   const dialog=$('#dialog');
   draftProject=draft;
   const existing=draft&&activeProfile()?.type==='personal'?projectsFor(state.workspace,state.activeProfileId):[];
+  const ownerScope=auth.user?'account:'+auth.user.id:'browser';
+  const saved=state.workspace.profiles.find(p=>p.type==='personal'&&p.ownerScope===ownerScope)?.templates||{};
+  const templates={...projectTemplates,...saved};
+  const options=ids=>ids.map(id=>`<option value="${escape(id)}">${escape(templates[id].label)}</option>`).join('');
   dialog.innerHTML=`<div class="dialog-head"><div><h2 id="dialog-title">${project?'프로젝트 이름 변경':'새 프로젝트 만들기'}</h2><p>${project?'표시 이름만 바뀌며 데이터 연결은 유지됩니다.':'목표를 먼저 적으면 필요한 데이터와 분석 단계를 이어서 구성할 수 있습니다.'}</p></div><button type="button" class="close" data-action="close" aria-label="닫기">×</button></div>
     <form id="${project?'project-rename-form':'project-create-form'}" class="form"><label>프로젝트명<input name="title" required maxlength="100" value="${escape(project?.title||draft?.title||'')}"></label>${project?'':`<label>목표<textarea name="objective" rows="3" maxlength="500">${escape(draft?.goal)}</textarea></label>
       ${draft?`<p class="note">${escape(draft.status)} · 필요 자료 ${draft.required.length}개</p><ul>${draft.required.map(item=>'<li>'+escape(item.name)+'</li>').join('')}</ul>`:''}
       ${existing.length?`<label>저장 대상<select name="existing"><option value="">새 프로젝트</option>${existing.map(item=>'<option value="'+escape(item.id)+'">'+escape(item.title)+'</option>').join('')}</select></label><p class="note">기존 프로젝트에는 검토한 과제, 요구사항과 선택 자료만 추가됩니다.</p>`:''}
-      <label>프로젝트 템플릿<select name="projectType">${Object.entries(projectTemplates).map(([id,t])=>`<option value="${id}">${t.label}</option>`).join('')}</select></label>
-      <button type="button" class="btn" data-action="recommend-project">목표에 맞는 기능 추천</button><p data-template-tip class="note">필요한 기능을 직접 선택할 수 있습니다.</p>
-      ${moduleOptions(draft?projectTemplates[draft.template].modules:[])}`}<div class="form-actions"><button type="button" class="btn" data-action="close">취소</button><button class="btn primary">${project?'저장':draft?'검토 완료 및 저장':'프로젝트 만들기'}</button></div></form>`;
+      <label>프로젝트 템플릿<select name="projectType">${options(['custom'])}<optgroup label="범용 템플릿">${options(['ideation','commercialization','product','experiment','general-research','general-business'])}</optgroup><optgroup label="분야별 분석">${options(['budget-planning','population-policy','welfare-accessibility','local-commerce','urban-safety'])}</optgroup><optgroup label="내 템플릿" data-personal-templates>${options(Object.keys(saved))}</optgroup></select></label>
+      <div class="form-actions"><button type="button" class="btn" data-action="recommend-project">기본 템플릿 추천</button><button type="button" class="btn" data-action="generate-template">AI 템플릿 생성</button></div><p data-template-feedback role="status"></p><div data-template-tip class="note">목표를 입력하면 AI가 작업 단계를 구성합니다.</div>
+      <details><summary>사용 기능 조정</summary>${moduleOptions(draft?projectTemplates[draft.template].modules:[])}</details>`}<div class="form-actions"><button type="button" class="btn" data-action="close">취소</button><button class="btn primary">${project?'저장':draft?'검토 완료 및 저장':'프로젝트 만들기'}</button></div></form>`;
+  if(!project) formTemplates.set($('#project-create-form'),templates);
   if(draft) setTemplate($('#project-create-form'),draft.template);
   if(!dialog.open) dialog.showModal();
 }
@@ -2164,10 +2174,35 @@ function openWelcomeDataDiscovery() {
   return true;
 }
 
+async function generateTemplate(button) {
+  const form=button.form,goal=form.elements.objective.value.trim(),feedback=form.querySelector('[data-template-feedback]');
+  if(!goal) {feedback.textContent='어떤 프로젝트를 만들고 싶은지 목표를 입력하세요.';form.elements.objective.focus();return;}
+  const selected=form.elements.projectType.value;
+  button.disabled=true;feedback.textContent='목표에 맞는 작업 단계를 구성하고 있습니다…';
+  try {
+    const response=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({question:goal,context:{generateTemplate:true}})});
+    const result=await response.json();
+    if(!response.ok||!result.template) throw Error(result.error||'AI 템플릿을 생성하지 못했습니다.');
+    if(!form.isConnected||!form.closest('dialog')?.open) return;
+    if(goal!==form.elements.objective.value.trim()||selected!==form.elements.projectType.value) {feedback.textContent='입력이 변경되었습니다. 현재 목표로 다시 생성해 주세요.';return;}
+    const id='ai-'+crypto.randomUUID();
+    formTemplates.get(form)[id]=result.template;
+    form.querySelector('[data-personal-templates]').append(new Option(result.template.label,id));
+    setTemplate(form,id);
+    state.assistant.wallet=applyCreditUsage(state.assistant.wallet,result.usage||{});write('assistant-wallet',state.assistant.wallet);
+    feedback.textContent='단계를 확인하세요. 프로젝트를 만들면 내 템플릿에 저장되어 다시 사용할 수 있습니다.';
+  } catch(error) {feedback.textContent=error.message;} finally {button.disabled=false;}
+}
+
 function setTemplate(form,id) {
-  const template=projectTemplates[id]||projectTemplates.custom;
+  const template=formTemplates.get(form)[id]||projectTemplates.custom;
   form.elements.projectType.value=id;
   for (const input of form.querySelectorAll('[name="modules"]')) input.checked=template.modules.includes(input.value);
+  if(template.stages) {
+    form.querySelector('[data-template-tip]').innerHTML='<strong>진행 단계</strong><ol>'+template.stages.map(step=>'<li>'+escape(step.title)+'</li>').join('')+'</ol>';
+    return;
+  }
   form.querySelector('[data-template-tip]').textContent=template.modules.length?'필요 자료: '+[...new Set(Object.values(projectModules).filter(m=>template.modules.includes(m.requiredModule)).flatMap(m=>m.requiredData))].join(' · '):'필요한 기능을 직접 선택할 수 있습니다.';
 }
 
@@ -2349,6 +2384,7 @@ document.addEventListener('click',event=>{
     return;
   }
   if (act==='project-settings'&&activeProject()) {projectSettings();return;}
+  if (act==='generate-template') {void generateTemplate(item);return;}
   if (act==='recommend-project') {setTemplate(item.form,recommendTemplate(item.form.elements.objective.value));return;}
   if (act==='auth-login'||act==='auth-signup') {if(!auth.busy){auth.mode=act.slice(5);auth.error='';render();}return;}
   if (act==='auth-logout') {void logout();return;}
@@ -2953,7 +2989,8 @@ document.addEventListener('submit',async event=>{
     if (!title) {toast('프로젝트명을 입력하세요.');return;}
     const profile=privateProfile();
     if (!profile) return;
-    const template=projectTemplates[projectType]||projectTemplates.custom;
+    const template=formTemplates.get(form)[projectType]||projectTemplates.custom;
+    const enabledModules=data.getAll('modules');
     const objective=String(data.get('objective')).trim(),draft=draftProject;
     const draftNeeds=(draft?.required||[]).map(item=>buildRequirement({...item,required:true,status:'미확보'},{id:crypto.randomUUID()}));
     const sourceIds=draft?.profileId===profile.id?draft.sourceIds.filter(id=>state.sources.some(item=>item.id===id&&!legacyPreview(item))):[];
@@ -2963,11 +3000,13 @@ document.addEventListener('submit',async event=>{
     if(target&&requirementsOf(target).length+draftNeeds.length>50) {toast('프로젝트별 요구사항은 최대 50개입니다.');return;}
     const accepted=draft?{...draft,goal:objective,at:new Date().toISOString()}:null;
     const project=target||createProject(profile.id,{title,objective,projectType,domain:template.domain,workflowTemplateId:projectType,
-      enabledModules:data.getAll('modules'),sourceIds,dataRequirements:draftNeeds,reviewConfig:accepted?{problemDraft:accepted,problemDrafts:[accepted]}:{}});
+      enabledModules,moduleConfig:template.stages?{templateStages:template.stages.filter(step=>!projectModules[step.section]?.requiredModule||enabledModules.includes(projectModules[step.section].requiredModule))}:{},
+      sourceIds,dataRequirements:draftNeeds,reviewConfig:accepted?{problemDraft:accepted,problemDrafts:[accepted]}:{}});
     const priorDrafts=target?.reviewConfig?.problemDrafts||(target?.reviewConfig?.problemDraft?[target.reviewConfig.problemDraft]:[]);
     const next=target?updateProject(state.workspace,target.id,{dataRequirements:[...requirementsOf(target),...draftNeeds],
       sourceIds:[...new Set([...target.sourceIds,...sourceIds])],reviewConfig:{...target.reviewConfig,problemDraft:accepted,
         problemDrafts:accepted?[...priorDrafts,accepted]:priorDrafts}}):addProject(state.workspace,project);
+    if(!target&&projectType.startsWith('ai-')) next.profiles=next.profiles.map(p=>p.id===profile.id?{...p,templates:{...p.templates,[projectType]:template}}:p);
     if (!storage.writeWorkspace(next)) return;
     draftProject=null;state.workspace=next;$('#dialog').close();location.hash=projectRoute(profile.id,project.id,'dashboard');return;
   }

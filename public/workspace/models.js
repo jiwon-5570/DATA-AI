@@ -4,7 +4,7 @@ const list = value => Array.isArray(value)?value.filter(Boolean):[];
 
 export function createProfile(input={}) {
   const createdAt=input.createdAt||iso();
-  return {id:input.id||stableId('profile'),name:String(input.name||'나의 프로필'),workspaceName:String(input.workspaceName||'나의 AI 데이터 스튜디오'),
+  return {id:input.id||stableId('profile'),templates:input.templates||{},name:String(input.name||'나의 프로필'),workspaceName:String(input.workspaceName||'나의 AI 데이터 스튜디오'),
     type:input.type==='sample'?'sample':'personal',templateId:input.templateId||'',ownerScope:input.ownerScope||'browser',purpose:input.purpose||'',roles:list(input.roles),interests:list(input.interests),details:list(input.details),custom:input.custom||'',goal:input.goal||'',experience:input.experience||'',materials:list(input.materials),workflow:list(input.workflow),region:input.region||'',createdAt,updatedAt:input.updatedAt||createdAt};
 }
 

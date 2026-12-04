@@ -6,6 +6,20 @@ import {projectTemplates,recommendTemplate} from './project-templates.js';
 const trimmed=(value,max)=>String(value??'').trim().slice(0,max);
 export const requirementStates=['미확보','검색 중','후보 발견','수집 필요','등록 완료','검증 필요','분석 가능','갱신 필요'];
 export const workflowStates=['시작 전','진행 중','완료','보류','검토 필요'];
+export const reviewTopics=['추가 조사','데이터 분석','가설 설정','원인 검토','해결방안 비교','정책 결정','인수인계'];
+
+export function investigationStages(draft) {
+  if(!draft) return [];
+  const steps=[
+    ['추가 조사 및 자료 확보',(draft.required||[]).map(item=>item.name).join(' · ')],
+    ['데이터 분석',draft.method],
+    ['가설 설정',[...(draft.questions||[]),...(draft.assumptions||[])].join('\n')],
+    ['원인과 대체 설명 검토',draft.validation],
+    ['해결방안 비교 및 정책과제 구체화',draft.output]
+  ];
+  return steps.map(([title,description],i)=>({id:'investigation-'+(i+1),title,description:description||'',
+    status:'시작 전',section:i<2?'data':'',dependsOn:i?['investigation-'+i]:[]}));
+}
 export const blockTypes={heading:'제목',text:'텍스트',note:'메모',checklist:'체크리스트',table:'표',dataset:'데이터셋',
   link:'외부 출처',analysis:'전문 분석',chart:'AI 차트',assistant:'AI 해석',map:'지도',simulation:'시뮬레이션',file:'파일 참조',decision:'의사결정',investigate:'추가 조사'};
 
@@ -28,7 +42,8 @@ export function projectDraft(goal,plan={},sources=[]) {
     questions:questions.length?questions:['어떤 지표, 기간과 비교 대상에서 문제가 나타나는가?'],
     assumptions:assumptions.length?assumptions:['비교할 관측값의 기준 시점과 단위가 같은지 확인합니다.'],
     method:trimmed(plan.how,500),output:trimmed(plan.output,240),validation:trimmed(plan.validation||plan.scope,240),
-    sourceIds:available.map(source=>source.id),required,status};
+    sourceIds:available.map(source=>source.id),sourceRefs:available.map(source=>({id:source.id,name:source.name,provider:source.provider||'',
+      version:source.version||1,sample:Boolean(source.sample),columns:datasetColumns(source)})),required,status};
 }
 
 export function requirementsOf(project) {

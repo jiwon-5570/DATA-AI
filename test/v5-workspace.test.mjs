@@ -76,6 +76,24 @@ test('모델은 계획 후보만 만들고 승인 전 Worker를 실행하지 않
   assert.doesNotMatch(JSON.stringify(calls),/"rows":/);
 });
 
+test('AI 단계 이름을 정규화하고 지원하지 않는 단계와 후속 단계만 제외한다',async()=>{
+  const ask=steps=>proposeProjectPlan('합계',{...scope,project:{},fetcher:async()=>Response.json({
+    answer:JSON.stringify({purpose:'판매 검토',steps})
+  })});
+  const [describe,group,chart]=executionPlan.steps;
+  const invalid={id:'unsupported',title:'시설 시뮬레이션',tool:'simulate_facilities',args:{}};
+  const result=await ask([{...describe,id:'단계 1'},{...group,dependsOn:['단계 1']},chart,invalid,
+    {...describe,id:'later',dependsOn:['unsupported']}]);
+  assert.equal(result.plan.steps.length,3);
+  assert.deepEqual(result.plan.steps[1].dependsOn,['s1']);
+  assert.equal(result.plan.steps[2].args.from,'s2');
+  assert.match(result.notice,/2개 단계/);
+  assert.doesNotThrow(()=>validateProjectPlan(result.plan,scope));
+  const fallback=await ask([invalid]);
+  assert.equal(fallback.plan.steps[0].tool,'list_datasets');
+  assert.match(fallback.notice,/기본 자료 점검/);
+});
+
 test('단계 선행 관계와 자료 부족을 검증하고 문서 블록을 수정한다',()=>{
   const first={id:'a',title:'문제 정의',status:'완료',note:'기존 메모'};
   const second={id:'b',title:'자료 확인',status:'시작 전',depends:'a'};
@@ -95,13 +113,15 @@ test('프로젝트 동기화 및 이전 자료 복원에서 블록·요구사항
   const profile={id:'p',type:'personal',ownerScope:'account:u',name:'내 프로필'};
   const project={id:'q',profileId:'p',title:'프로젝트',sourceIds:['sales'],dataRequirements:[{id:'n',name:'판매'}]};
   const stage=[{id:'a',title:'분석',blocks:[{id:'d',type:'dataset',ref:'sales'}]}];
+  const reviews=[{topic:'원인 검토',text:'기간별 구성을 확인한다',actor:'담당자',at:'2026-01-01',evidence:[{id:'data:sales',version:1}]}];
   const execution={runId:'run',plan:executionPlan,states:{describe:{status:'완료'}}};
   const storage={readWorkspace:()=>({profiles:[profile],projects:[project]}),loadSources:async()=>[sales],read:(_key,fallback)=>fallback,
-    readProject:(_id,key,fallback)=>key==='workflow'?stage:key===executionKey?execution:fallback};
+    readProject:(_id,key,fallback)=>key==='workflow'?stage:key==='investigation-reviews'?reviews:key===executionKey?execution:fallback};
   const records=await collectWorkspaceRecords(storage,'u');
   const result=prepareRestore(new Map([...records].map(([key,value])=>[key,value.data])),'u');
   assert.deepEqual(result.projects[0].dataRequirements,project.dataRequirements);
   assert.deepEqual(result.states.find(item=>item.key==='workflow').value,stage);
+  assert.deepEqual(result.states.find(item=>item.key==='investigation-reviews').value,reviews);
   assert.deepEqual(result.states.find(item=>item.key===executionKey).value,execution);
 });
 

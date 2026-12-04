@@ -3,6 +3,27 @@ import {workCard,workTable} from '../projects/budget-views.js';
 import {legacyPreview} from '../analysis/dataset-model.js';
 import {acquisitionOf,checkedLink,requirementStatus,requirementStates,readinessOf,workflowStates,statusOfStep,blockTypes,predecessorIds} from './problem-model.js';
 import {chartHtml} from '../analysis/project-execution.js';
+import {reviewTopics} from './problem-model.js';
+
+export function investigationPanel(project,entries,evidence,stale,aiReady,busy) {
+  const records=entries.slice().reverse().map(entry=>`<article class="workflow-node"><div>
+    <h3>${e(entry.topic)} · ${e(entry.actor)}</h3><small>${e(new Date(entry.at).toLocaleString('ko-KR'))}</small>
+    <p class="workflow-block-text">${e(entry.text)}</p>
+    ${entry.answer?`<details open><summary>AI 검토 제안</summary><p class="workflow-block-text">${e(entry.answer)}</p></details>`:''}
+    ${entry.evidence.map(ref=>`<details><summary>${e(ref.title)} · ${e(ref.version)} ${stale(ref)?'· 근거 갱신 필요':''}</summary>
+      <p class="workflow-block-text">${e((ref.lines||[]).join('\n'))}</p>
+      ${ref.id.startsWith('data:')&&evidence.some(current=>current.id===ref.id)?button('원본 데이터 열기','data-workflow-source',ref.id.slice(5)):''}
+      ${ref.rows?.length?workTable(ref.rows[0],ref.rows.slice(1).map(row=>row.map(e))):''}
+      <p>${e((ref.provenance||[]).map(p=>p.name+' · v'+p.version).join(', '))}</p></details>`).join('')}
+    </div></article>`).join('');
+  return workCard('심층 분석 및 과제 구체화',`<form id="investigation-review" data-project="${e(project.id)}" class="form work-form">
+    <label>검토 주제<select name="topic">${reviewTopics.map(t=>option(t,t)).join('')}</select></label>
+    <label>질문 또는 검토 기록<textarea name="text" required maxlength="1000" placeholder="어떤 가설을 검증하거나 어떤 판단을 인계할까요?"></textarea></label>
+    ${evidence.length?`<details><summary>원본 데이터·분석 결과·의사결정 근거 선택</summary>${evidence.map(ref=>`<label><input type="checkbox" name="evidence" value="${e(ref.id)}"> ${e(ref.title)} · ${e(ref.version)}</label>`).join('')}</details>`:''}
+    <div class="form-actions"><button class="btn" value="note">검토 기록 저장</button><button class="btn primary" value="ai" ${!aiReady||busy?'disabled':''}>${busy?'AI 검토 중…':'AI와 검토'}</button></div>
+    ${!aiReady?'<p class="note">AI 검토에는 서버의 Claude 연결이 필요합니다.</p>':''}</form>
+    <h3>검토 이력 · ${entries.length}건</h3>${records||'<p class="note">질문과 답변, 담당자 판단 및 선택한 근거가 이 프로젝트에 저장됩니다.</p>'}`);
+}
 
 const button=(label,attribute,id='')=>'<button type="button" class="btn" '+attribute+'="'+e(id)+'">'+e(label)+'</button>';
 const option=(id,label,selected)=>'<option value="'+e(id)+'" '+(id===selected?'selected':'')+'>'+e(label)+'</option>';

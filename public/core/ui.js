@@ -1,4 +1,5 @@
 const icons = {
+  home:'<path d="m3 10 9-7 9 7M5 9v11h14V9m-9 11v-6h4v6"/>',
   city:'<path d="M3 21V11l5-3v13m2 0V5l5-3v19m2 0V8l4 3v10M2 21h20"/>',
   dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   database:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v7c0 4 16 4 16 0v-7"/>',

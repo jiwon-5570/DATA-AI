@@ -2,12 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSampleWorkspaceInstance} from '../public/samples/daegu-profile.js';
 import {createProfile,createProject} from '../public/workspace/models.js';
-import {projectRoute} from '../public/core/router.js';
+import {projectRoute,workspaceRoute} from '../public/core/router.js';
 import worker from '../worker/index.js';
+
+test('사업화 프로젝트의 작업 목적에 맞는 AI 지시와 응답 길이를 사용한다',async()=>{
+  const original=globalThis.fetch;
+  const calls=[];
+  try {
+    globalThis.fetch=async (_url,{body})=>{
+      calls.push(JSON.parse(body));
+      return Response.json({content:[{type:'text',text:'검토 결과'}]});
+    };
+    for(const [task,expected] of Object.entries({chat:'이전 대화',data:'결합 키',workflow:'완료 기준',decision:'가중치',reports:'보고서 문안',simulation:'계산된 시나리오',indicator:'기준 시점'})) {
+      const context={task,profile:{type:'sample'},project:{projectType:'commercialization',domain:'business'}};
+      const response=await worker.fetch(new Request('http://localhost/api/analyze',{method:'POST',body:JSON.stringify({question:'다음 작업은?',context})}),{ANTHROPIC_API_KEY:'test-only'});
+      assert.equal(response.status,200);
+      const request=calls.at(-1);
+      assert.ok(request.system.includes(expected)&&request.system.includes('지불 의향'),task);
+      assert.equal(request.max_tokens,task==='reports'?1500:1100);
+    }
+  } finally {globalThis.fetch=original;}
+});
 
 test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더링된다',async()=>{
   const demo=createSampleWorkspaceInstance('render-check');
-  const personal=createProfile({id:'personal',workspaceName:'내 작업공간'});
+  const personal=createProfile({id:'personal',name:'개인 프로필',workspaceName:'내 작업공간'});
   const blank=createProject(personal.id,{id:'blank',title:'내 실험 프로젝트'});
   const store=new Map([['city-twin-workspace-v2',JSON.stringify({version:2,profiles:[demo.profile,personal],projects:[...demo.projects,blank]})]]);
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
@@ -36,12 +55,32 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
     return element('#main').innerHTML;
   };
   const budget=demo.projects.find(p=>p.projectType==='budget-planning');
+  const footer=()=>element('#sidebar').innerHTML.split('<div class="side-footer">')[1];
+  show(demo.profile,budget,'dashboard');
+  assert.ok(footer().includes(`<strong>${demo.profile.name}</strong><span>${budget.title}</span>`));
   for (const section of ['dashboard','finance','data','programs','allocation','simulation','scenarios','optimization','regional-impact','review','workflow','decision','reports','budget']) {
     assert.match(show(demo.profile,budget,section),/<h1>/,section);
     assert.doesNotMatch(element('#main').innerHTML,/사용할 수 없는 프로젝트 기능/,section);
   }
   assert.match(show(demo.profile,budget,'decision'),/해결안 및 의사결정[\s\S]*기준 추가[\s\S]*대안 추가/);
   assert.match(show(demo.profile,budget,'reports'),/보고서 스튜디오[\s\S]*보고서 만들기/);
+  const welfare=demo.projects.find(p=>p.projectType==='welfare-accessibility');
+  show(demo.profile,welfare,'welfare');
+  const topbar=element('#topbar').innerHTML;
+  const links=[...topbar.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)];
+  for(const [href,label] of [
+    [workspaceRoute(demo.profile.id),demo.profile.workspaceName],
+    [projectRoute(demo.profile.id,welfare.id,'dashboard'),welfare.title]
+  ]) {
+    const link=links.find(([,path,text])=>path==='#'+href&&text===label);
+    assert.ok(link,label);
+    location.hash=link[1];
+    listeners.hashchange();
+    assert.match(element('#main').innerHTML,/<h1>/);
+    assert.doesNotMatch(element('#main').innerHTML,/사용할 수 없는 프로젝트 기능/);
+  }
+  assert.match(topbar,/aria-current="page" title="복지 수요와 시설 공급"/);
+  assert.doesNotMatch(topbar,/프로젝트 목차/);
   for (const [type,sections] of Object.entries({'population-policy':['population','migration','projection'],'welfare-accessibility':['welfare','accessibility'],'local-commerce':['commerce','vacancy'],'urban-safety':['safety']})) {
     const project=demo.projects.find(p=>p.projectType===type);
     for (const section of sections) assert.match(show(demo.profile,project,section),/분석 실행 및 저장/,section);
@@ -50,10 +89,28 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   assert.match(custom,/내 실험 프로젝트/);
   assert.doesNotMatch(custom,/CITY TWIN AI|행정과제 발굴|대구 남구/);
   assert.doesNotMatch(element('#sidebar').innerHTML,/CITY TWIN AI|행정과제 발굴|정책 시뮬레이션/);
+  assert.match(footer(),/title="개인 프로필 · 내 실험 프로젝트"[\s\S]*<strong>개인 프로필<\/strong><span>내 실험 프로젝트<\/span>/);
+  assert.match(footer(),/class="side-home-link" href="#home" aria-label="홈으로 돌아가기" title="홈으로 돌아가기"[\s\S]*<span class="side-label">홈으로 돌아가기<\/span>/);
+  assert.match(footer(),/data-action="collapse" aria-label="사이드바 접기" title="사이드바 접기" aria-expanded="true"/);
   assert.match(custom,/프로젝트 준비도|AI 실행 계획/);
   assert.match(custom,/<ul class="progress-widgets">[\s\S]*<a class="progress-widget" href="[^"]+">[\s\S]*자료 확보 및 품질/);
   assert.match(show(personal,blank,'data'),/프로젝트 데이터 요구사항[\s\S]*공식 데이터 검색/);
   assert.match(show(personal,blank,'workflow'),/단계별 작업공간[\s\S]*흐름도[\s\S]*상태 보드/);
+  const NativeFormData=globalThis.FormData,previousFetch=globalThis.fetch;
+  let aiRequest;
+  const reviewForm={id:'investigation-review',dataset:{project:blank.id},querySelector:()=>({})};
+  try {
+    globalThis.FormData=class extends NativeFormData {
+      constructor(){super();this.set('topic','원인 검토');this.set('text','교통편이 이용률에 미치는 영향을 검토한다');}
+    };
+    await listeners.submit({target:reviewForm,submitter:{value:'note'},preventDefault(){}});
+    globalThis.fetch=async(_url,{body})=>{aiRequest=JSON.parse(body);return Response.json({answer:'거리별 이용률을 비교하고 연령을 통제하세요.',usage:{}});};
+    await listeners.submit({target:reviewForm,submitter:{value:'ai'},preventDefault(){}});
+    assert.equal(aiRequest.context.task,'investigation');
+    assert.equal(aiRequest.context.history.at(-1).text,'교통편이 이용률에 미치는 영향을 검토한다');
+    assert.match(show(personal,blank,'workflow'),/검토 이력 · 2건[\s\S]*거리별 이용률/);
+    assert.doesNotMatch(show(demo.profile,budget,'workflow'),/거리별 이용률/);
+  } finally {globalThis.FormData=NativeFormData;globalThis.fetch=previousFetch;}
   assert.match(show(personal,blank,'simulation'),/사용할 수 없는 프로젝트 기능/);
   location.hash='#home';
   listeners.hashchange();
@@ -74,6 +131,14 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   }
   globalThis.Element=TestButton;
   try {
+    show(personal,blank,'dashboard');
+    listeners.click({target:new TestButton('collapse')});
+    assert.match(footer(),/data-action="collapse" aria-label="사이드바 펼치기" title="사이드바 펼치기" aria-expanded="false"/);
+    assert.match(footer(),/class="side-home-link" href="#home"/);
+    listeners.click({target:new TestButton('collapse')});
+    assert.match(footer(),/aria-label="사이드바 접기"/);
+    location.hash='#home';
+    listeners.hashchange();
     listeners.click({target:new TestButton('welcome-data-start')});
     assert.equal(location.hash,'account/data');
     location.hash='#account/data';

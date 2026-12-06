@@ -34,7 +34,7 @@ test('사업화 프로젝트의 작업 목적에 맞는 AI 지시와 응답 길�
 test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더링된다',async()=>{
   const demo=createSampleWorkspaceInstance('render-check');
   const personal=createProfile({id:'personal',name:'개인 프로필',workspaceName:'내 작업공간'});
-  const blank=createProject(personal.id,{id:'blank',title:'내 실험 프로젝트'});
+  const blank=createProject(personal.id,{id:'blank',title:'내 실험 프로젝트',enabledModules:['reports']});
   const store=new Map([['city-twin-workspace-v2',JSON.stringify({version:2,profiles:[demo.profile,personal],projects:[...demo.projects,blank]})]]);
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
     getItem:key=>store.get(key),setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)
@@ -78,7 +78,10 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
     assert.doesNotMatch(element('#main').innerHTML,/사용할 수 없는 프로젝트 기능/,section);
   }
   assert.match(show(demo.profile,budget,'decision'),/해결안 및 의사결정[\s\S]*기준 추가[\s\S]*대안 추가/);
-  assert.match(show(demo.profile,budget,'reports'),/보고서 스튜디오[\s\S]*보고서 만들기/);
+  assert.match(show(demo.profile,budget,'reports'),/보고서 스튜디오[\s\S]*새 보고서[\s\S]*문서 목차[\s\S]*문서 편집 영역[\s\S]*프로젝트 분석 자료/);
+  const privateReport=show(personal,blank,'reports');
+  assert.match(privateReport,/내 실험 프로젝트 보고서/);
+  assert.doesNotMatch(privateReport,/시연 자료가 포함된 보고서|재정 현황 분석/);
   const welfare=demo.projects.find(p=>p.projectType==='welfare-accessibility');
   show(demo.profile,welfare,'welfare');
   const topbar=element('#topbar').innerHTML;

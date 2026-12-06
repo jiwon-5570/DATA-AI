@@ -1,5 +1,10 @@
 import {readFile} from 'node:fs/promises';
 export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': ['styles.css', 'text/css'],
+  '/reports/document-model.js':['reports/document-model.js','text/javascript'],
+  '/reports/document-view.js':['reports/document-view.js','text/javascript'],
+  '/reports/document-editor.js':['reports/document-editor.js','text/javascript'],
+  '/reports/document-export.js':['reports/document-export.js','text/javascript'],
+  '/reports/document.css':['reports/document.css','text/css'],
   '/welcome.js': ['welcome.js', 'text/javascript'], '/welcome.css': ['welcome.css', 'text/css'],
   '/app.js': ['app.js', 'text/javascript'], '/data.js': ['data.js', 'text/javascript'],
   '/research.js': ['research.js', 'text/javascript'], '/discovery.js': ['discovery.js', 'text/javascript'], '/map.js': ['map.js', 'text/javascript'],

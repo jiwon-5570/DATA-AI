@@ -33,10 +33,12 @@ import {chartHtml,openExecutionDialog,executionKey} from './analysis/project-exe
 import {investigationStages,reviewTopics,requirementQuality} from './workspace/problem-model.js';
 import {investigationPanel} from './workspace/problem-view.js';
 import {projectToolSources,validateProjectPlan} from './analysis/project-tools.js';
-import {acquisitionOf,buildBlock,buildRequirement,editBlocks,predecessorIds,projectDraft,projectLineage,readinessOf,requirementStatus,requirementsOf,saveWorkflowStep,statusOfStep,workflowStates} from './workspace/problem-model.js';
-import {catalogPanel,lineagePanel,projectReadiness,requirementForm,requirementsPanel,stageDocument,workflowWorkspace} from './workspace/problem-view.js';
-import {buildAlternative,buildCriterion,newReport,newReportSection,reportSections,reportSnapshot,snapshotDecision,updateReportSection} from './workspace/studio-model.js';
-import {decisionView,drawDecisionRadar,reportStudioView} from './workspace/studio-view.js';
+import {acquisitionOf,buildBlock,buildRequirement,editBlocks,predecessorIds,projectDraft,readinessOf,requirementStatus,requirementsOf,saveWorkflowStep,statusOfStep,workflowStates} from './workspace/problem-model.js';
+import {catalogPanel,projectReadiness,requirementForm,requirementsPanel,stageDocument,workflowWorkspace} from './workspace/problem-view.js';
+import {buildAlternative,buildCriterion,snapshotDecision} from './workspace/studio-model.js';
+import {decisionView,drawDecisionRadar} from './workspace/studio-view.js';
+import {mountDocumentStudio,renderDocumentStudio,reportSession} from './reports/document-editor.js';
+import {documentDocx} from './reports/document-export.js';
 import {applyCreditUsage, createCreditWallet, creditLabel} from './core/credits.js';
 const nav = {
   'workspace-home':['워크스페이스 홈','home'], 'project-overview':['프로젝트 개요','layers'], 'workspace-missing':['워크스페이스 오류','search'],
@@ -112,7 +114,7 @@ let analysisDraft=null;
 let specialistJob=null;
 let pendingDeepSearch=null;
 let workflowView='list',activeStage=null,draftProject=null,catalogState={},catalogJob=null,executionOpen=false,pendingDatasetDetail=null;
-let decisionEditor=null,decisionSensitivity=null,reportSelected=null,reportEditor=null,reportAiMarker=null,registrationCatalog=null,requirementCatalog=null;
+let decisionEditor=null,decisionSensitivity=null,registrationCatalog=null,requirementCatalog=null;
 const canOpen=profile=>profile&&(!profile.ownerScope?.startsWith('account:')||profile.ownerScope==='account:'+auth.user?.id);
 function persistWorkspace(next=state.workspace) {
   state.workspace=next;
@@ -316,6 +318,10 @@ async function sendAssistantQuestion(question,datasetQuery=false,hub=false) {
         context.workflow=workflowNodes(project).slice(0,15).map(({title,status})=>({title,status}));
       }
       if(state.page==='data'&&project) context.dataNeeds=requirementsOf(project).slice(0,12).map(({name,period,region,columns,unit,joinKey})=>({name,period,region,columns,unit,joinKey}));
+      if(state.page==='reports'&&documentConfig?.project.id===project?.id){
+        const ui=reportSession(documentConfig),section=ui.report.sections.find(item=>item.id===ui.section);
+        context.report={title:ui.report.title,section:section?.title,body:section?.blocks.filter(b=>!b.ref).map(b=>b.text).join('\n').slice(0,1600),evidence:section?.blocks.filter(b=>b.ref).map(b=>({title:b.ref.title,version:b.ref.version,stale:documentConfig.stale(b.ref)}))};
+      }
       if(state.page==='decision'||state.page==='reports') {
         const decision=readDecision();
         context.studio={criteria:decision.criteria.slice(0,12).map(({name,direction,unit,weight})=>({name,direction,unit,weight})),
@@ -376,7 +382,7 @@ function syncRoute() {
   geoJob?.abort();
   catalogJob?.abort();catalogJob=null;
   catalogState={};workflowView='list';activeStage=null;
-  decisionEditor=null;decisionSensitivity=null;reportSelected=null;reportEditor=null;reportAiMarker=null;requirementCatalog=null;
+  decisionEditor=null;decisionSensitivity=null;requirementCatalog=null;
   if(executionOpen) $('#dialog')?.close();
   const parsed=parseRoute(location.hash);
   const autoSearch=pendingDeepSearch;pendingDeepSearch=null;
@@ -1370,7 +1376,7 @@ function studioDashboard(project,linked) {
   const decision=readDecision(),final=decision.history.at(-1),search=saved.catalogSearch;
   const execution=storage.readProject(project.id,executionKey,{}),simulations=studioSimulations();
   const evidence=studioEvidence(),stale=studioStaleCheck(evidence),affected=evidence.filter(stale).length+
-    reports.filter(report=>report.sections.some(section=>section.evidence.some(stale))).length;
+    reports.filter(report=>report.sections.some(section=>(section.blocks?.flatMap(block=>block.ref?[block.ref]:[])||section.evidence||[]).some(ref=>!ref.id?.startsWith('budget-model:')&&stale(ref)))).length;
   const nodes=workflowNodes(project);
   const next=nodes.find(node=>node.status!=='완료'&&!statusOfStep(node,nodes,data,linked,staleDataset).blocked);
   const widgets={
@@ -1593,32 +1599,68 @@ function specialistView() {
   return heading(title,escape(project.title))+budgetView(section,readBudget(),project,linked,projectHref)+(section==='regional-impact'?workCard('배정 예산 지도','<div id="regional-budget-map" class="map"></div><p class="note">지역별 배정액은 표에서 확인하세요. 지도는 등록 좌표가 있는 사업만 표시합니다.</p>'):'');
 }
 
+let documentConfig=null;
 function projectReports() {
-  const project=activeProject();
-  const analyses=storage.readProject(project.id,'analysis-results',{});
-  const execution=storage.readProject(project.id,executionKey,{});
-  const graph=projectLineage({sources:scopedSources(),analyses,executions:[execution,...(execution.history||[])],stale:staleDataset});
-  const evidence=studioEvidence(),stale=studioStaleCheck(evidence);
-  const reports=readReports(),decision=readDecision(),linked=scopedSources();
-  const studioNodes=[
-    ...requirementsOf(project).map(item=>({label:item.name,kind:'데이터 요구사항',status:requirementStatus(item,linked,staleDataset),
-      parents:linked.filter(source=>source.id===item.datasetId).map(source=>source.name),section:'data'})),
-    ...studioSimulations().map(item=>({label:item.title,kind:'시뮬레이션',status:stale(item)?'갱신 필요':'저장',
-      parents:item.provenance?.map(ref=>ref.name).filter(Boolean)||[],section:item.id.startsWith('budget:')?'scenarios':'simulation'})),
-    ...decision.alternatives.map(item=>({label:item.title,kind:'해결안',status:[...item.evidenceRefs,...item.simulationRefs].some(stale)?'갱신 필요':'저장',
-      parents:[...item.evidenceRefs,...item.simulationRefs].map(ref=>ref.title),section:'decision'})),
-    ...evidence.filter(item=>item.id.startsWith('decision:')).map(item=>({label:item.title,kind:'의사결정',status:stale(item)?'갱신 필요':'선정',
-      parents:decision.history.find(entry=>'decision:'+entry.id===item.id)?.alternatives.map(entry=>entry.title)||[],section:'decision'})),
-    ...reports.flatMap(report=>report.versions.map(version=>({label:version.title+' v'+version.version,kind:'보고서',
-      status:version.sections.some(section=>section.evidence.some(stale))?'갱신 필요':'버전 저장',at:version.at,
-      parents:[...new Set(version.sections.flatMap(section=>section.evidence.map(ref=>ref.title)))],section:'reports'})))
-  ];
-  const allowed=new Set(projectMenu(project).map(item=>item.id));
-  return heading('보고서 스튜디오',escape(project.title),action('기본 Word 보고서 받기','project-docx'))+
-    (isBudget()?budgetView('reports',readBudget(),project,scopedSources(),projectHref):'')+
-    reportStudioView(reports,{selected:reportSelected,editing:reportEditor,evidence,stale,
-      canDrive:ownedProfile()&&cloudSync?.view().connection?.connected,aiReady:state.config.claudeReady})+
-    lineagePanel([...graph,...studioNodes],section=>allowed.has(section)?projectHref(section):'');
+  const project=activeProject(),budget=isBudget()?readBudget():null,linked=scopedSources();
+  const evidence=studioEvidence().map(ref=>{
+    if(ref.id.startsWith('data:')){
+      const source=linked.find(item=>'data:'+item.id===ref.id);
+      const keys=datasetColumns(source).slice(0,10);
+      return {...ref,section:'data',lines:[...ref.lines,source.originalFormat||source.type,datasetRange(source)],
+        provenance:[{...ref.provenance[0],officialSource:source.provenance,sample:source.sample,range:datasetRange(source)}],
+        ...(keys.length&&source.rows?.length?{rows:[keys,...source.rows.slice(0,5).map(row=>keys.map(key=>typeof row[key]==='object'?null:row[key]))]}:{})};
+    }
+    const [kind,section]=ref.id.split(':');
+    return {...ref,section:{policy:'simulation',budget:'scenarios',program:'simulation',decision:'decision',chart:'deep-analysis',run:'deep-analysis'}[kind]||(kind==='analysis'?section:null)};
+  });
+  if(budget&&(budget.fiscal.funds.length||budget.programs.length)){
+    const result=evaluateBudget(budget),lines=[budget.sample?'가상 시연 자료':'사용자 등록 자료','예산 모형 v'+budget.revision,budget.fiscal.source].filter(Boolean);
+    const make=(section,rows)=>({id:'budget-model:'+section,title:projectModules[section].label,section,rows,lines,version:budget.revision});
+    evidence.unshift(make('finance',[['재정 지표','금액 (원)'],['가용 재원',result.available],['의무 지출',result.committed],['배분액',result.allocated],['미배분',result.remaining],['초과',result.excess]]),
+      make('programs',[['사업','대상 지역','요구액 (원)','근거'],...budget.programs.filter(p=>!p.archived).map(p=>[p.name,p.region,result.lines.find(l=>l.id===p.id)?.request,p.evidence])]),
+      make('allocation',[['사업','요구액 (원)','배정액 (원)'],...result.lines.map(l=>[l.name,l.request,l.amount])]),
+      make('regional-impact',[['지역','배정액 (원)'],...Object.entries(result.regions)]),
+      make('review',[['종류','내용'],...result.violations.map(value=>['제약',value]),...result.warnings.map(value=>['주의',value]),...Object.entries(budget.review||{}).filter(([,value])=>value).map(([key,value])=>[key,value])]));
+    if(budget.suggestion?.revision===budget.revision&&budget.suggestion.allocations){
+      const recommendation=evaluateBudget(budget,budget.suggestion.allocations);
+      evidence.push({...make('optimization',[['사업','현재 배정액 (원)','추천액 (원)'],...recommendation.lines.map(line=>[line.name,result.lines.find(current=>current.id===line.id)?.amount,line.amount])]),
+        lines:[...lines,'필수 배정 후 평가 점수에 따라 계산한 추천안']});
+    }
+  }
+  const stale=studioStaleCheck(evidence);
+  documentConfig={project,budget,evidence,stale,modules:projectMenu(project),href:projectHref,
+    dialog:$('#dialog'),toast,ready:state.config.claudeReady,read:()=>storage.readProject(project.id,'report-studio',[]),
+    write:reports=>storage.writeProject(project.id,'report-studio',reports),legacy:(cmd,id)=>saveBudgetAction(cmd==='csv'?'csv':'report-download',null,id),
+    drive:ownedProfile()&&cloudSync?.view().connection?.connected,
+    chatDraft:()=>assistantMessages('project:'+project.id).findLast(message=>message.role==='assistant')?.text,
+    export(report,drive){
+      const name=normalizedFileName(report.title.replace(/[\\/]/g,' ').slice(0,95)+'.docx'),blob=documentDocx(report,budget?.sample);
+      if(drive)void storeCloudFile(name,blob,'reports').then(()=>toast('보고서를 Google Drive에 저장했습니다.')).catch(error=>toast(error.message));
+      else downloadBlob(name,blob);
+    },
+    async ai(report,section,mode,signal){
+      const refs=(mode==='전체 보고서 초안'?report.sections:[section]).flatMap(s=>s.blocks.flatMap(b=>b.ref?[b.ref]:[]));
+      const saved=evidence.filter(ref=>!ref.id.startsWith('data:')&&!stale(ref));
+      const draftEvidence=refs.filter(ref=>!stale(ref));
+      const candidates=draftEvidence.length?draftEvidence:saved;
+      const context={task:'report-compose',project:{title:project.title,objective:project.objective},report:report.title,type:report.type,mode,
+        section:section.title,outline:report.sections.map(s=>s.title),current:section.blocks.filter(b=>!b.ref).map(b=>b.text).join('\n').slice(0,2200),
+        evidence:candidates.slice(0,8).map(ref=>({title:ref.title,version:ref.version,lines:ref.lines?.slice(0,5),rows:ref.id.startsWith('data:')?undefined:ref.rows?.slice(0,8)}))};
+      let response;
+      try{
+        response=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:chatPayload(mode,context),signal:AbortSignal.any([signal,AbortSignal.timeout(42000)])});
+      }catch(error){
+        throw Error(error.name==='TimeoutError'?'초안 요청 시간이 초과됐습니다. 다시 요청해 주세요.':'보고서 작성 서버에 연결하지 못했습니다.');
+      }
+      const result=await response.json().catch(()=>null);
+      if(!response.ok)throw Error(result?.error||`보고서 작성 서버 응답 오류 (${response.status})`);
+      if(!result?.text?.trim())throw Error(result?.answer?'보고서 작성 기능이 반영된 서버로 다시 시작한 뒤 요청해 주세요.':'AI 응답에 초안 내용이 없습니다. 다시 요청해 주세요.');
+      state.assistant.wallet=applyCreditUsage(state.assistant.wallet,result.usage);
+      write('assistant-wallet',state.assistant.wallet);renderFloatingAssistant();
+      return {text:result.text,sections:result.sections};
+    }
+  };
+  return '<div id="document-studio-host">'+renderDocumentStudio(documentConfig)+'</div>';
 }
 
 const readDecision=()=>storage.readProject(activeProject().id,'decision-studio',{criteria:[],alternatives:[],history:[]});
@@ -1727,52 +1769,6 @@ function handleStudioClick(item) {
       }
       render();return;
     }
-    if(state.page!=='reports') return;
-    const reports=readReports(),report=reports.find(value=>value.id===reportSelected)||reports.at(-1);
-    if(command==='report-open') {reportSelected=id;reportEditor=null;render();return;}
-    if(!report) return;
-    if(command==='report-section') {reportEditor=id;render();return;}
-    if(command==='report-ai') {
-      const section=report.sections.find(entry=>entry.id===id);
-      if(!section) return;
-      state.assistant.open=true;renderFloatingAssistant();
-      const field=$('#floating-assistant textarea');
-      if(!field) {toast('마이페이지에서 AI Chat을 켜 주세요.');return;}
-      field.value='보고서의 「'+section.title+'」 섹션 초안을 제안해 주세요. 확인된 근거와 검증할 가정을 구분하고, 검증되지 않은 수치를 만들지 말아 주세요.';
-      field.focus();return;
-    }
-    if(command==='report-ai-copy') {
-      const form=$('#studio-report-section');
-      const latest=assistantMessages('project:'+project.id).findLast(message=>message.role==='assistant');
-      if(!latest?.text||!form||form.dataset.key!==id) {toast('먼저 이 프로젝트의 AI Chat에서 본문 초안을 요청하세요.');return;}
-      if(form.elements.body.value.trim()&&!confirm('편집 중인 본문에 AI 답변을 추가할까요?')) return;
-      form.elements.body.value=[form.elements.body.value.trim(),latest.text].filter(Boolean).join('\n\n').slice(0,12000);
-      reportAiMarker={section:id,at:latest.at};
-      form.elements.body.focus();return;
-    }
-    if(command==='report-word'||command==='report-drive') {
-      const snapshot=report.versions.find(entry=>entry.version===Number(id));
-      if(!snapshot) return;
-      const name=normalizedFileName(snapshot.title.replace(/[\\/\u0000-\u001f\u007f]/g,' ').slice(0,95)+' v'+snapshot.version+'.docx');
-      const blob=createWorkspaceDocx(snapshot.title,reportSections(snapshot),{subtitle:snapshot.subtitle,date:snapshot.at.slice(0,10)});
-      if(command==='report-word') downloadBlob(name,blob);
-      else void storeCloudFile(name,blob,'reports').then(()=>toast('보고서를 Google Drive에 저장했습니다.')).catch(error=>toast('Drive 저장 실패 · '+error.message));
-      return;
-    }
-    let updated=report;
-    if(command==='report-add') {
-      if(report.sections.length>=30) throw new Error('보고서별 섹션은 최대 30개입니다.');
-      const section=newReportSection();
-      updated={...report,sections:[...report.sections,section]};reportEditor=section.id;
-    }
-    if(command==='report-delete') {
-      if(!confirm('보고서 초안에서 이 섹션을 삭제할까요?')) return;
-      updated=updateReportSection(report,id,'delete');
-      if(reportEditor===id) reportEditor=null;
-    }
-    if(command==='report-up'||command==='report-down') updated=updateReportSection(report,id,command.slice(7));
-    if(command==='report-version') updated={...report,versions:[...report.versions,reportSnapshot(report)]};
-    if(updated!==report&&storage.writeProject(project.id,'report-studio',reports.map(entry=>entry.id===report.id?updated:entry))) render();
   } catch(error) {toast(error.message);}
 }
 
@@ -1809,28 +1805,6 @@ function handleStudioSubmit(form) {
       if(storage.writeProject(project.id,'decision-studio',saved)) {decisionEditor=null;decisionSensitivity=null;render();}
       return;
     }
-    if(state.page!=='reports') return;
-    const reports=readReports(),report=reports.find(entry=>entry.id===reportSelected)||reports.at(-1);
-    let updated=report;
-    if(form.id==='studio-report-new') {
-      if(reports.length>=20) throw new Error('프로젝트별 보고서는 최대 20개입니다.');
-      updated=newReport(fields.title,fields.type);
-    } else {
-      if(!report||!fields.title?.trim()) throw new Error('제목을 입력하세요.');
-      if(form.id==='studio-report-title') updated={...report,title:fields.title.trim().slice(0,120),subtitle:fields.subtitle.trim().slice(0,120)};
-      else if(form.id==='studio-report-section') {
-        const current=report.sections.find(entry=>entry.id===id);
-        if(!current) return;
-        const choices=studioEvidence(),retain=new Map(current.evidence.map(ref=>[ref.id,ref]));
-        const evidence=formData.getAll('evidence').map(ref=>formData.has('refresh')?
-          choices.find(item=>item.id===ref)||retain.get(ref):retain.get(ref)||choices.find(item=>item.id===ref)).filter(Boolean);
-        const section={...current,title:fields.title.trim().slice(0,120),body:fields.body.slice(0,12000),references:fields.references.slice(0,2500),evidence,updatedAt:new Date().toISOString(),
-          ...(reportAiMarker?.section===id?{author:'user-reviewed-ai',aiAt:reportAiMarker.at}:{})};
-        updated={...report,sections:report.sections.map(entry=>entry.id===id?section:entry)};
-      } else return;
-    }
-    const next=form.id==='studio-report-new'?[...reports,updated]:reports.map(entry=>entry.id===updated.id?updated:entry);
-    if(storage.writeProject(project.id,'report-studio',next)) {reportSelected=updated.id;reportEditor=null;reportAiMarker=null;render();}
   } catch(error) {toast(error.message);}
 }
 
@@ -1881,6 +1855,7 @@ function render() {
   $('#main').innerHTML=geoNotice+(alternative?workCard('검토 중인 대안 · '+escape(alternative.title),'<p>'+escape(alternative.method||alternative.description)+'</p><p>'+escape(alternative.validation)+'</p>'):'')+pages[state.page]();
   if(hubDestination?.route!==location.hash.slice(1)||hubDestination?.store!==storage)hubDestination=null;
   if(hubDestination?.goal)$('#main').insertAdjacentHTML('afterbegin',workCard('업무 요청',`<p>${escape(hubDestination.goal)}</p>`));
+  if(state.page==='reports'&&activeProject())mountDocumentStudio($('#document-studio-host'),documentConfig);
   if(state.page==='decision') drawDecisionRadar($('#decision-radar'),readDecision());
   renderStorage();
   if ($('#map')) mountMap($('#map'),rows(),state.topic,current()?.name,chooseDistrict,state.config.naverId,topicInfo(),state.input);
@@ -3216,7 +3191,7 @@ document.addEventListener('submit',async event=>{
     if(persistWorkspace(updateProject(state.workspace,project.id,{dataRequirements:next}))) render();
     return;
   }
-  if(form.id.startsWith('studio-report-')||['studio-criterion','studio-alternative','studio-select','studio-sensitivity'].includes(form.id)) {
+  if(['studio-criterion','studio-alternative','studio-select','studio-sensitivity'].includes(form.id)) {
     event.preventDefault();handleStudioSubmit(form);return;
   }
   if(form.id==='agent-discovery'){event.preventDefault();const fields=new FormData(form);await runAgentDiscovery(String(fields.get('goal')).trim(),fields.get('mode')==='schema');return;}

@@ -5,6 +5,13 @@ import {createProfile,createProject} from '../public/workspace/models.js';
 import {projectRoute,workspaceRoute} from '../public/core/router.js';
 import worker from '../worker/index.js';
 
+test('업무 허브는 모델이 만든 임의 화면과 다른 프로젝트 ID를 실행 제안에서 제외한다',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>Response.json({content:[{type:'tool_use',name:'guide_workspace',input:{answer:'업무 안내',intent:'unknown-route',projectId:'unavailable'}}]}));
+  const response=await worker.fetch(new Request('http://localhost/api/analyze',{method:'POST',body:JSON.stringify({question:'어디서 시작할까요?',context:{task:'hub',projects:[{id:'my-project'}]}})}),{ANTHROPIC_API_KEY:'fixture'});
+  const result=await response.json();
+  assert.equal(result.answer,'업무 안내');assert.equal(result.intent,'answer');assert.equal(result.projectId,'');
+});
+
 test('사업화 프로젝트의 작업 목적에 맞는 AI 지시와 응답 길이를 사용한다',async()=>{
   const original=globalThis.fetch;
   const calls=[];
@@ -55,6 +62,14 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
     return element('#main').innerHTML;
   };
   const budget=demo.projects.find(p=>p.projectType==='budget-planning');
+  for(const profile of [demo.profile,personal]){
+    location.hash='#'+workspaceRoute(profile.id,'assistant');listeners.hashchange();
+    const page=element('#main').innerHTML;
+    assert.equal(page.match(/class="hub-task"/g)?.length,6);
+    assert.match(page,/id="hub-question"/);
+    assert.doesNotMatch(page,/id="ask-ai"/);
+    if(profile===personal)assert.doesNotMatch(page,/CITY TWIN AI ASSISTANT|정책 예산 시뮬레이션/);
+  }
   const footer=()=>element('#sidebar').innerHTML.split('<div class="side-footer">')[1];
   show(demo.profile,budget,'dashboard');
   assert.ok(footer().includes(`<strong>${demo.profile.name}</strong><span>${budget.title}</span>`));
@@ -85,6 +100,10 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
     const project=demo.projects.find(p=>p.projectType===type);
     for (const section of sections) assert.match(show(demo.profile,project,section),/분석 실행 및 저장/,section);
   }
+  for(const project of demo.projects) assert.match(show(demo.profile,project,'deep-analysis'),/class="deep-studio"/);
+  const emptyStudio=show(personal,blank,'deep-analysis');
+  assert.match(emptyStudio,/연결한 자료가 없습니다/);
+  assert.doesNotMatch(emptyStudio,/남구 행정동별 인구현황/);
   const custom=show(personal,blank,'dashboard');
   assert.match(custom,/내 실험 프로젝트/);
   assert.doesNotMatch(custom,/CITY TWIN AI|행정과제 발굴|대구 남구/);
@@ -131,6 +150,19 @@ test('모든 실무 메뉴와 개인 프로젝트가 앱 진입점에서 렌더�
   }
   globalThis.Element=TestButton;
   try {
+    show(demo.profile,welfare,'deep-analysis');
+    const oldFetch=globalThis.fetch;
+    let finish;
+    try {
+      globalThis.fetch=()=>new Promise(resolve=>{finish=resolve;});
+      listeners.click({target:new TestButton('deep-generate')});
+      assert.equal(typeof finish,'function');
+      show(personal,blank,'deep-analysis');
+      finish(Response.json({proposal:{insight:'이전 프로젝트의 응답',hypotheses:[],alternatives:[],requests:[]}}));
+      await new Promise(resolve=>setTimeout(resolve,0));
+      assert.doesNotMatch(show(personal,blank,'deep-analysis'),/이전 프로젝트의 응답/);
+      assert.doesNotMatch(show(demo.profile,welfare,'deep-analysis'),/이전 프로젝트의 응답/);
+    } finally {globalThis.fetch=oldFetch;}
     show(personal,blank,'dashboard');
     listeners.click({target:new TestButton('collapse')});
     assert.match(footer(),/data-action="collapse" aria-label="사이드바 펼치기" title="사이드바 펼치기" aria-expanded="false"/);

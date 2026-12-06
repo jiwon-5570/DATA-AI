@@ -1,3 +1,5 @@
+import {formatAnalysisValue} from '../projects/analysis.js';
+
 const number=value=>value===null||value===undefined||String(value).trim()===''?null:Number(value);
 const clean=(value,max=300)=>String(value??'').trim().slice(0,max);
 const time=()=>new Date().toISOString();
@@ -123,7 +125,9 @@ export function reportSections(snapshot) {
     {heading:section.title,lines:[...(section.aiAt?['AI 초안 생성 '+section.aiAt+' · 사용자 편집 및 저장']:[]),...section.body.split(/\r?\n/).filter(Boolean)]},
     ...section.evidence.map(ref=>({heading:ref.title,level:2,lines:[...(ref.lines||[]),...(ref.provenance||[]).map(item=>
       [item.name||item.sourceId,'v'+(item.version??'?'),item.originalVersion,item.rowCount==null?'':item.rowCount+'행',item.range].filter(Boolean).join(' · '))],
-      rows:ref.rows})),
+      rows:ref.id?.startsWith('analysis:')&&ref.rows?.length
+        ?[ref.rows[0],...ref.rows.slice(1).map(row=>row.map(formatAnalysisValue))]
+        :ref.rows})),
     ...(section.references?[{heading:'출처 및 참고자료',level:2,lines:section.references.split(/\r?\n/).filter(Boolean)}]:[])
   ]);
 }

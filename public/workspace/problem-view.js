@@ -32,29 +32,46 @@ const manualPortals=[['공공데이터포털','https://www.data.go.kr/'],['KOSIS
   ['지방재정365','https://www.lofin365.go.kr/'],['SGIS','https://sgis.kostat.go.kr/'],['대구 공공데이터','https://data.daegu.go.kr/'],
   ['국가공간정보','https://www.vworld.kr/'],['기상자료','https://data.kma.go.kr/'],['OECD','https://data-explorer.oecd.org/'],['UN Data','https://data.un.org/']];
 const external=(label,url)=>checkedLink(url)?'<a class="btn" href="'+e(checkedLink(url))+'" target="_blank" rel="noopener noreferrer">'+e(label)+'</a>':'';
-export function catalogPanel({query='',provider='all',auth='',year='',region='',format='',records=[],providers={},busy=false,error='',done=false,partial=false},canAttach,requirements=[],aiReady=false) {
+const evidenceLink=(label,url)=>checkedLink(url)?'<a href="'+e(checkedLink(url))+'" target="_blank" rel="noopener noreferrer">'+e(label)+'</a>':e(label);
+export function catalogPanel({query='',provider='all',auth='',year='',region='',format='',records=[],providers={},busy=false,error='',done=false,partial=false,agent=null,goal='',agentBusy=false,sourceId=null},canAttach,requirements=[],aiReady=false) {
   const verified=value=>e(value||'확인 필요');
+  const providerLabels={dataPortal:'공공데이터포털',worldBank:'World Bank',kosis:'KOSIS'};
+  const providerStates={ready:'조회 완료',partial:'일부 조회',upstream:'응답 오류','missing-key':'인증키 미설정',quota:'한도 초과',denied:'접근 거부'};
   const types={file:'파일 데이터',api:'오픈API',link:'연계 데이터'};
   const matches=records.map((record,index)=>`<article class="workflow-node"><div><h3>${e(record.title)}</h3><p>${e([record.provider,types[record.kind],'공식 검색 결과'].filter(Boolean).join(' · '))}</p><p>${verified(record.description)}</p>
-    <details><summary>메타데이터와 확인 시점</summary><dl class="details"><dt>공식 제공기관</dt><dd>${verified(record.organization)}</dd><dt>제공 형식</dt><dd>${verified(record.format)}</dd>
+    ${record.fit?`<p><strong>${e(({fit:'목적에 적합',conditional:'조건부 활용',mismatch:'목적과 불일치',unchecked:'적합성 미확인'})[record.fit])}</strong> · ${e(record.fitReason)}</p>`:''}
+    <details><summary>메타데이터와 확인 시점</summary><dl class="details"><dt>공식 식별자</dt><dd>${verified(record.sourceId)}</dd><dt>검색 플랫폼</dt><dd>${verified(record.provider)}</dd><dt>공식 제공기관</dt><dd>${verified(record.organization)}</dd><dt>제공 형식</dt><dd>${verified(record.format)}</dd>
     <dt>지역 범위</dt><dd>${verified(record.region)}</dd><dt>기간</dt><dd>${verified(record.coverage)}</dd><dt>갱신 주기</dt><dd>${verified(record.frequency)}</dd>
     <dt>최종 수정</dt><dd>${verified(record.modified)}</dd><dt>단위</dt><dd>${verified(record.unit)}</dd><dt>확인 시점</dt><dd>${verified(record.checkedAt)}</dd></dl></details>
-    <p class="note">${record.api?'대한민국 국가 단위 API입니다. 필요한 지역 수준과 열을 확인하세요.':
+    ${record.metadataColumns?.length?`<p>원본에 명시된 열 · ${e(record.metadataColumns.join(', '))}</p>`:''}
+    <p class="note">${record.api?'국가 코드와 연도를 지정해 실제 행을 미리 볼 수 있습니다.':
       record.kind==='api'?'공식 상세에서 활용 신청과 호출 주소를 확인한 뒤 데이터 보관함에서 API를 등록하세요.':
       record.kind==='link'?'공식 상세에서 제공기관의 데이터 이용 방법을 확인하세요.':'공식 상세에서 제공 형식을 확인한 다음 내려받은 파일을 등록하세요.'}</p>
     <div class="form-actions">${external('공식 출처 열기',record.detail)}${external('이용 조건',record.terms)}${external('API 사용 안내',record.apiGuide)}
-    ${record.api?button('API 등록 (대한민국)','data-catalog-register',index):
+    ${record.api?button('원본 미리보기 및 연결','data-catalog-register',index):
       record.kind==='api'||record.kind==='link'?'':button('내려받은 파일 등록','data-catalog-file',index)}${canAttach?button('필요 자료에 추가','data-catalog-need',index)+button('결합 조건 검토','data-catalog-compare',index):''}</div>
     ${requirements.length?`<form class="form work-form" data-catalog-attach="${index}"><label>기존 요구사항에 후보 연결<select name="requirement" required>${option('','선택')}${requirements.map(item=>option(item.id,item.name)).join('')}</select></label><button class="btn">후보 연결</button></form>`:''}
     </div></article>`).join('');
   const kosisStatus={'missing-key':'KOSIS 서버 인증 키가 아직 설정되지 않았습니다.',quota:'KOSIS 조회 한도를 초과했습니다.',denied:'KOSIS 인증을 확인해 주세요.',upstream:'KOSIS 응답을 받지 못했습니다.'};
-  const portalStatus={'missing-key':'공공데이터포털 목록 검색 인증키를 설정하면 앱에서 바로 검색할 수 있습니다.',quota:'공공데이터포털 조회 한도를 초과했습니다.',
+  const portalStatus={'missing-key':'목록 API 키가 필요합니다. 위의 목적 기반 탐색은 공개 웹에서도 자료를 찾습니다.',quota:'공공데이터포털 조회 한도를 초과했습니다.',
     denied:'공공데이터포털 목록조회서비스의 활용 신청과 인증키를 확인해 주세요.',upstream:'공공데이터포털 응답을 받지 못했습니다.',partial:'공공데이터포털 검색 결과 일부를 불러왔습니다.'};
   const portalSearch='https://www.data.go.kr/tcs/dss/selectDataSetList.do?'+new URLSearchParams({keyword:query});
   const status=error||(!busy&&done&&!records.length&&!(provider==='data-go-kr'&&portalStatus[providers.dataPortal])?
       '연결된 제공처에서 일치하는 검색 결과를 찾지 못했습니다.':partial?'일부 World Bank 지표를 조회하지 못했습니다.':'');
   return `<section class="card work-card catalog-panel"><h2>외부 데이터 검색</h2>
-    <form id="catalog-search" class="form catalog-search-form" aria-busy="${busy}">
+    <form id="agent-discovery" class="form agent-discovery-form"><label>탐색 목적<textarea required minlength="2" maxlength="700" name="goal" placeholder="예: 대학생의 통학 시간과 학업 성과를 비교하고 싶어요">${e(goal||agent?.goal||'')}</textarea></label>
+      <div class="agent-discovery-actions"><label>탐색 방식<select name="mode"><option value="goal">목표 기반 자동 탐색</option><option value="schema" ${sourceId?'selected':''}>${sourceId?'참조한 자료의 열 기반 탐색':'연결 자료의 열 기반 자동 탐색'}</option></select></label>
+      <div class="form-actions"><button class="btn primary" ${busy?'disabled':''}>목적에 맞는 실제 데이터 찾기</button>${agentBusy?button('취소','data-agent-cancel'):''}</div></div>
+      ${agentBusy?'<p role="status">공식 카탈로그와 웹 도구를 조회하고 있습니다.</p>':''}</form>
+    ${agent&&matches?`<div class="workflow-board catalog-results" aria-label="공식 데이터 검색 결과">${matches}</div>`:''}
+    <div class="discovery-controls">
+    ${agent?`<details class="discovery-assessment" ${records.length?'':'open'}><summary>탐색 결과 및 검증 근거 · 공식 데이터 ${records.length}건</summary><p>필요 데이터 유형 · ${e(agent.needs.join(', ')||'미확인')}</p><p>추가 확보 필요 · ${e(agent.missing.join(', ')||(records.some(r=>r.fit==='fit')?'추가 요청 없음':'확보 여부 미확인'))}</p>
+      <details><summary>검색 기록과 출처 ${agent.evidence.pages.length}건</summary>
+      ${agent.searches.map(s=>`<p>${e(s.query)} · 카탈로그 후보 ${e(s.count)}건 · ${e(Object.entries(s.providers||{}).filter(([,v])=>v).map(([k,v])=>(providerLabels[k]||k)+' '+(providerStates[v]||v)).join(' / '))}</p>`).join('')}
+      <p>웹 검색 ${e(agent.usage.webSearch)}회 · 원문 조회 ${agent.evidence.pages.filter(p=>p.fetchId).length}건 · 입력 ${e(agent.usage.input)}토큰 · 출력 ${e(agent.usage.output)}토큰${agent.usage.estimatedUsd!=null?' · 응답 기준 예상 비용 $'+e(agent.usage.estimatedUsd):''}</p>
+      <ul class="catalog-evidence-list">${agent.evidence.pages.map(p=>`<li>${evidenceLink(p.officialTitle||p.title,p.url)}<small>${p.recordId?'공식 데이터 식별자 확인':p.fetchId?'원문 조회 · 자료 유형 확인 필요':'검색 후보'}</small></li>`).join('')}</ul>
+      </details>${agent.notices.map(n=>`<p role="status">${e(n)}</p>`).join('')}</details>`:''}
+    <details class="catalog-direct" ${!agent?'open':''}><summary>직접 데이터 검색 및 필터</summary><form id="catalog-search" class="form catalog-search-form" aria-busy="${busy}">
     <label class="catalog-query">검색어·분야<input name="q" required minlength="2" maxlength="100" value="${e(query)}" placeholder="주민등록인구, 고용, 복지"></label>
     <label class="catalog-provider">제공처<select name="provider">${[['all','전체'],['data-go-kr','공공데이터포털'],['kosis','KOSIS'],['world-bank','World Bank']].map(([id,label])=>option(id,label,provider)).join('')}</select></label>
     <label class="catalog-auth">인증<select name="auth">${[['','전체'],['yes','인증 필요'],['no','인증 없이 이용']].map(([id,label])=>option(id,label,auth)).join('')}</select></label>
@@ -70,9 +87,9 @@ export function catalogPanel({query='',provider='all',auth='',year='',region='',
     ${portalStatus[providers?.dataPortal]?'<div class="form-actions"><p role="status">'+e(portalStatus[providers.dataPortal])+'</p>'+
       external('공공데이터포털에서 이 검색어로 찾기',portalSearch)+(providers.dataPortal==='missing-key'||providers.dataPortal==='denied'?
         external('목록조회서비스 활용 신청','https://www.data.go.kr/data/15077093/openapi.do'):'')+'</div>':''}
-    <details class="catalog-portals"><summary>공식 사이트에서 직접 찾기</summary><div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div></details>
+    </details></div><details class="catalog-portals"><summary>공식 사이트에서 직접 찾기</summary><div class="form-actions">${manualPortals.map(([label,url])=>external(label,url)).join('')}</div></details>
     <p class="catalog-status" role="status">${e(status)}</p>
-    ${matches?`<div class="workflow-board catalog-results">${matches}</div>`:''}</section>`;
+    ${!agent&&matches?`<div class="workflow-board catalog-results">${matches}</div>`:''}</section>`;
 }
 
 export function requirementsPanel(items,sources,stale) {

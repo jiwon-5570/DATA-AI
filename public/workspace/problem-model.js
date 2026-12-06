@@ -2,6 +2,7 @@ import {compatibleAnalyses} from '../projects/analysis.js';
 import {canUseInline,datasetColumns,datasetRange,datasetRowCount,legacyPreview} from '../analysis/dataset-model.js';
 import {profileRows} from '../analysis/profiling.js';
 import {projectTemplates,recommendTemplate} from './project-templates.js';
+import {projectModules} from './module-registry.js';
 
 const trimmed=(value,max)=>String(value??'').trim().slice(0,max);
 export const requirementStates=['미확보','검색 중','후보 발견','수집 필요','등록 완료','검증 필요','분석 가능','갱신 필요'];
@@ -173,7 +174,7 @@ export function projectLineage({sources,analyses,executions,stale=()=>false}) {
   })?'갱신 필요':'저장';
   for(const [id,record] of Object.entries(analyses)) if(record.result) {
     const refs=record.result.provenance||[];
-    nodes.push({label:id,kind:'전문 분석',at:record.at,parents:refs.map(ref=>ref.name),section:id,status:resultStatus(refs)});
+    nodes.push({label:projectModules[id]?.label||id,kind:'전문 분석',at:record.at,parents:refs.map(ref=>ref.name),section:id,status:resultStatus(refs)});
   }
   for(const run of executions) for(const [id,item] of Object.entries(run.states||{})) if(item.status==='완료') {
     const step=run.plan?.steps?.find(step=>step.id===id);

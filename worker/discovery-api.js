@@ -72,7 +72,7 @@ function kosisLink(record) {
       }
     } catch { /* Use the official portal when the result has no approved URL. */ }
   }
-  return 'https://kosis.kr/';
+  return null;
 }
 
 async function searchKosis(query,key) {
@@ -195,4 +195,20 @@ async function datasetSearch(request,env={}) {
     providers:{dataPortal:dataPortal?.state||null,kosis:kosis?.state||null,worldBank:includes('world-bank')?partial?'partial':'ready':null}});
 }
 
-export {datasetSearch};
+async function indicatorPreview(request) {
+  if(request.method!=='GET'||request.headers.get('sec-fetch-site')==='cross-site')return discoveryReply({error:'허용되지 않는 요청'},403);
+  const q=new URL(request.url).searchParams,code=q.get('indicator'),country=q.get('country')||'KOR';
+  const start=q.get('start'),end=q.get('end');
+  if(!worldBankIndicators.some(([id])=>id===code)||!/^[A-Z]{3}$/.test(country)||!/^\d{4}$/.test(start)||!/^\d{4}$/.test(end)||Number(start)>Number(end)||Number(end)-Number(start)>99)return discoveryReply({error:'국가와 기간을 확인하세요.'},400);
+  const api='https://api.worldbank.org/v2/country/'+country+'/indicator/'+code+'?'+new URLSearchParams({format:'json',source:'2',date:start+':'+end,per_page:'100'});
+  try{
+    const response=await fetch(api,{redirect:'error',signal:AbortSignal.timeout(10000)});
+    if(!response.ok)throw Error();
+    const data=await readDiscoveryJson(response);
+    if(!Array.isArray(data?.[1]))return discoveryReply({error:'해당 국가·기간의 원본 행이 없습니다.'},404);
+    const rows=data[1].filter(r=>r.indicator?.id===code&&r.countryiso3code===country).map(r=>({국가:r.country.value,국가코드:r.countryiso3code,연도:r.date,지표:r.indicator.value,값:r.value,단위:r.unit||null}));
+    if(!rows.length)return discoveryReply({error:'원본 행이 없습니다.'},404);
+    return discoveryReply({rows,api,checkedAt:new Date().toISOString()});
+  }catch{return discoveryReply({error:'World Bank 원본 조회 실패'},502);}
+}
+export {datasetSearch,indicatorPreview};

@@ -44,7 +44,7 @@ test('KOSIS 인증 누락, 할당량, 오류, 공식 응답의 키 및 외부 UR
     const [record,other]=result.records;
     assert.equal(record.title,'주민등록인구');
     assert.equal(record.detail,'https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_A');
-    assert.equal(other.detail,'https://kosis.kr/');
+    assert.equal(other.detail,null);
     assert.equal(record.api,null);
     assert.equal(record.download,null);
     assert.doesNotMatch(JSON.stringify(result),/fixture-secret/);

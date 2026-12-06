@@ -1,4 +1,5 @@
 import {cityTwinProject, examples, landingPrompts, starterPlan, welcomeViews, welcomeTopics} from './welcome.js';
+import {deepView,relationships,hypothesisStates,reviewSignature} from './projects/deep-analysis.js';
 import {stages, solutionFields, researchState, joinEvidence, stageStatus, draftSolution, researchMarkdown} from './research.js';
 import {topics, sampleSources, dataset, metric, formatNumber as fmt, parseRows, columns, csvQuote, fieldLabels, sourceMapping, numericColumns, getSourceData, decodeTable} from './data.js';
 import {mountMap} from './map.js';
@@ -16,7 +17,7 @@ import {projectMenu,projectModules,resolveSection} from './workspace/module-regi
 import {projectTemplates,recommendTemplate} from './workspace/project-templates.js';
 import {blankBudget,sampleBudget,evaluateBudget} from './projects/budget.js';
 import {budgetView,updateBudget,workCard,workTable} from './projects/budget-views.js';
-import {analysisSections,analysisView,compatibleAnalyses} from './projects/analysis.js';
+import {analysisSections,analysisView,compatibleAnalyses,formatAnalysisValue} from './projects/analysis.js';
 import {specialistDemoSources} from './samples/specialist-data.js';
 import {migrateLegacyWorkspace} from './core/migration.js';
 import {parseRoute, workspaceRoute, projectRoute} from './core/router.js';
@@ -29,7 +30,7 @@ import {createDatasetAccess,runTabularTask} from './analysis/dataset-access.js';
 import {queryWithClaude} from './analysis/dataset-query.js';
 import {apiAuthModes,fetchApiRows} from './analysis/api-source.js';
 import {chartHtml,openExecutionDialog,executionKey} from './analysis/project-execution.js';
-import {investigationStages,reviewTopics} from './workspace/problem-model.js';
+import {investigationStages,reviewTopics,requirementQuality} from './workspace/problem-model.js';
 import {investigationPanel} from './workspace/problem-view.js';
 import {projectToolSources,validateProjectPlan} from './analysis/project-tools.js';
 import {acquisitionOf,buildBlock,buildRequirement,editBlocks,predecessorIds,projectDraft,projectLineage,readinessOf,requirementStatus,requirementsOf,saveWorkflowStep,statusOfStep,workflowStates} from './workspace/problem-model.js';
@@ -109,6 +110,7 @@ const readBudget=()=>storage.readProject(activeProject().id,'budget-model',activ
 const analysisRecord=()=>storage.readProject(activeProject().id,'analysis-results',{})[projectSection];
 let analysisDraft=null;
 let specialistJob=null;
+let pendingDeepSearch=null;
 let workflowView='list',activeStage=null,draftProject=null,catalogState={},catalogJob=null,executionOpen=false,pendingDatasetDetail=null;
 let decisionEditor=null,decisionSensitivity=null,reportSelected=null,reportEditor=null,reportAiMarker=null,registrationCatalog=null,requirementCatalog=null;
 const canOpen=profile=>profile&&(!profile.ownerScope?.startsWith('account:')||profile.ownerScope==='account:'+auth.user?.id);
@@ -268,10 +270,25 @@ function renderFloatingAssistant() {
     list.scrollTop=list.scrollHeight;
   }
 }
-async function sendAssistantQuestion(question,datasetQuery=false) {
+async function sendAssistantQuestion(question,datasetQuery=false,hub=false) {
+  if(state.assistant.busy)return;
+  const accountStorage=storage,controller=hub?new AbortController():null;
+  if(hub)hubController=controller;
   const scope=assistantScope(), previous=assistantMessages(scope),userMessage={role:'user',text:question,at:new Date().toISOString()};
-  const fallback=localAssistantReply(question);
+  let fallback=localAssistantReply(question),intent,projectId;
+  let hubContext;
+  if(hub){
+    const projects=hubProjects(),draft=hubState(),tasks=hubTasksFor(activeProfile(),projects);
+    intent=['reports','optimization','simulation','data','discover','deep-analysis'].find(id=>tasks.find(t=>t[0]===id)[4].test(question))||(/새 프로젝트/.test(question)?'create':/프로젝트/.test(question)?'dashboard':'answer');
+    const eligible=projects.filter(p=>hubSection(p,intent));
+    const selected=eligible.find(p=>p.id===draft.project)||eligible.find(p=>question.includes(p.title))||eligible[0];
+    projectId=selected?.id;
+    if(intent!=='answer')fallback=(selected?'「'+selected.title+'」에서 ':'')+(tasks.find(t=>t[0]===intent)?.[1]||'프로젝트')+' 업무를 시작할 수 있습니다.';
+    hubContext={task:'hub',profile:{type:activeProfile().type,purpose:activeProfile().purpose,interests:activeProfile().interests},projects:projects.slice(0,24).map(p=>({id:p.id,title:p.title,objective:p.objective,status:p.status,sections:projectMenu(p).map(m=>m.id),dataCount:p.sourceIds.length})),selectedProject:draft.project,
+      sources:scopedSources().filter(s=>!draft.source||s.id===draft.source).slice(0,12).map(s=>({name:s.name,columns:datasetColumns(s).slice(0,8)})),history:previous.slice(-4).map(({role,text})=>({role,text}))};
+  }
   persistAssistantMessages([...previous,userMessage]);state.assistant.busy=true;renderFloatingAssistant();
+  if(hub)render();
   let answer,usage={},proposal,datasetResult;
   if(datasetQuery) {
     try {
@@ -289,6 +306,11 @@ async function sendAssistantQuestion(question,datasetQuery=false) {
       const task=['data','workflow','decision','reports','simulation'].includes(state.page)?state.page:'chat';
       const context={task,profile:profile&&{type:profile.type,purpose:profile.purpose,interests:profile.interests},project:aiProjectContext(project),page:nav[state.page]?.[0]||state.page,sources:scopedSources().filter(source=>!legacyPreview(source)).slice(0,8).map(source=>({name:source.name,provider:source.provider,rows:datasetRowCount(source),range:datasetRange(source),columns:datasetColumns(source).slice(0,30)})),history:previous.slice(-8).map(({role,text})=>({role,text:text.slice(-1000)}))};
       context.page=projectModules[projectSection]?.label||context.page;
+      if(state.page==='deep-analysis'&&project) {
+        const d=deepRead(project);context.task='investigation';context.hypotheses=d.hypotheses?.map(({title,status})=>({title,status}));
+        context.joins=relationships(scopedSources()).map(j=>({left:j.left,right:j.right,matched:j.overlap,duplicates:j.duplicates}));
+        context.results=studioEvidence().filter(r=>!r.id.startsWith('data:')).map(r=>({title:r.title,version:r.version,metrics:r.metrics,aggregates:resultRanges(r)}));
+      }
       if (context.project) {
         context.allowedActions=['add-workflow-step'];
         context.workflow=workflowNodes(project).slice(0,15).map(({title,status})=>({title,status}));
@@ -308,14 +330,25 @@ async function sendAssistantQuestion(question,datasetQuery=false) {
         if (result) context.work={section:projectSection,headers:result.headers,rows:result.rows.slice(0,12),note:result.note,
           provenance:result.provenance.map(({name,version,sample})=>({name,version,sample}))};
       }
-      const response=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:chatPayload(question,context)});
+      const response=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:chatPayload(question,hubContext||context),signal:controller?.signal});
       const output=await response.json();answer=response.ok&&output.answer?output.answer:(output.error||'AI 응답을 받지 못했습니다.');usage=output.usage||{};
+      if(hub&&response.ok){intent=output.intent;projectId=hubContext.projects.some(p=>p.id===output.projectId)?output.projectId:null;}
+      if(hub&&!response.ok)answer+='\n'+fallback;
       if (context.allowedActions?.includes(output.proposal?.type)&&typeof output.proposal.title==='string'&&output.proposal.title.trim()&&output.proposal.title.length<=120) proposal=output.proposal;
     } catch {answer='AI 연결이 지연되어 로컬 데이터 안내로 답변합니다.\n\n'+fallback;}
   } else answer=fallback;
+  if(hubController===controller)hubController=null;
+  if(accountStorage!==storage)return;
+  if(controller?.signal.aborted){answer='요청을 취소했습니다.';intent=null;}
   state.assistant.wallet=applyCreditUsage(state.assistant.wallet,usage);write('assistant-wallet',state.assistant.wallet);
   persistAssistantMessages([...assistantMessages(scope),{role:'assistant',text:answer,at:new Date().toISOString(),usage,proposal,
-    ...(datasetResult?{calculated:datasetResult.calculated,provenance:datasetResult.provenance}:{})}],scope);state.assistant.busy=false;renderFloatingAssistant();
+    ...(hub?{intent,projectId}:{}),...(datasetResult?{calculated:datasetResult.calculated,provenance:datasetResult.provenance}:{})}],scope);state.assistant.busy=false;renderFloatingAssistant();
+  if(isHubRoute())render();
+}
+
+function isHubRoute(){
+  const route=parseRoute(location.hash);
+  return route.kind==='workspace'&&route.section==='assistant'&&state.page==='ai';
 }
 
 function selectInput(input) {
@@ -341,11 +374,12 @@ async function loadProfileSources(profileId) {
 function syncRoute() {
   specialistJob?.abort();
   geoJob?.abort();
-  catalogJob?.abort();
+  catalogJob?.abort();catalogJob=null;
   catalogState={};workflowView='list';activeStage=null;
   decisionEditor=null;decisionSensitivity=null;reportSelected=null;reportEditor=null;reportAiMarker=null;requirementCatalog=null;
   if(executionOpen) $('#dialog')?.close();
   const parsed=parseRoute(location.hash);
+  const autoSearch=pendingDeepSearch;pendingDeepSearch=null;
   projectSection=null;
   analysisDraft=null;
   if (parsed.kind==='invalid') {state.page='workspace-missing';render();return;}
@@ -360,14 +394,25 @@ function syncRoute() {
     persistWorkspace({...state.workspace,activeProfileId:profile.id,activeProjectId:project?.id??null});
     const workspacePages={home:'workspace-home',data:'data',discover:'discover',assistant:'ai'};
     projectSection=project?resolveSection(parsed.section):null;
-    const projectPages={dashboard:'project-overview',data:'data',workflow:'research',geography:'geography',chat:'ai',simulation:'simulation',reports:'reports',decision:'decision'};
+    const projectPages={'deep-analysis':'deep-analysis',dashboard:'project-overview',data:'data',workflow:'research',geography:'geography',chat:'ai',simulation:'simulation',reports:'reports',decision:'decision'};
     state.page=project?projectPages[projectSection]||'project-specialist':workspacePages[parsed.section];
     if (project&&projectSection!=='chat'&&!projectMenu(project).some(entry=>entry.id===projectSection)&&!(parsed.section==='budget'&&project.enabledModules.includes('budget'))) state.page='module-disabled';
     if (scopeChanged) {state.sources=[];void loadProfileSources(profile.id);}
     if (scopeChanged||!project) selectInput(profile.type==='sample'?'sample':'custom');
     state.detail=state.page==='data'&&project?.sourceIds.includes(pendingDatasetDetail)?pendingDatasetDetail:null;
-    pendingDatasetDetail=null;state.planContext=null;loadProjectState();render();
-    window.scrollTo(0,0);return;
+    if(state.page==='data'&&project){
+      const agent=storage.readProject(project.id,'dashboard',{}).agentRuns?.at(-1);
+      catalogState=agent?{goal:agent.goal,agent,records:agent.records,done:true}:{goal:project.objective};
+    }
+    const transfer=hubTransfer;hubTransfer=null;
+    if(transfer?.profile===profile.id){
+      if(state.page==='data')catalogState={goal:transfer.goal,sourceId:scopedSources().some(s=>s.id===transfer.source)?transfer.source:null};
+      if(state.page==='discover'){state.discovery.question=transfer.goal;state.discovery.mode='problem';state.discovery.ids=new Set(sources().filter(s=>s.id===transfer.source).map(s=>s.id));}
+    }
+    pendingDeepSearch=null;pendingDatasetDetail=null;state.planContext=null;loadProjectState();render();
+    if(state.page==='data'&&project&&autoSearch?.project===project.id)void runAgentDiscovery(autoSearch.query);
+    if(transfer?.profile===profile.id&&state.page==='data')$('#agent-discovery textarea')?.focus();
+    else window.scrollTo(0,0);return;
   }
   const [next,id,stage]=location.hash.slice(1).split('/');
   if (next==='research') {
@@ -437,6 +482,21 @@ function renderShell() {
   const projectsNav=`<nav class="side-projects" aria-label="프로젝트 목록">${profileProjects.map(item=>`<a href="#${projectRoute(profile.id,item.id,'overview')}" ${item.id===project?.id?'aria-current="page"':''}>${icon(item.favorite?'star':'layers',17)}<span class="side-label">${escape(item.title)}</span></a>`).join('')||'<span class="side-label side-empty">프로젝트가 없습니다.</span>'}</nav>`;
   const projectItems=project?projectMenu(project):[];
   const currentNav=[...Map.groupBy(projectItems,item=>item.group)].map(([group,items],i)=>sideSection('module-'+i,group,`<nav aria-label="${group}">${items.map(item=>`<a href="${projectHref(item.route)}" title="${item.label}" ${projectSection===item.id?'aria-current="page"':''}>${icon(item.icon,19)}<span class="side-label">${item.label}</span></a>`).join('')}</nav>`)).join('');
+  const mobileLink=(href,label,glyph,current=false)=>`<a href="${href}" ${current?'aria-current="page"':''}>${icon(glyph,18)}<span>${escape(label)}</span></a>`;
+  const shortcuts=project?[['dashboard','대시보드'],['data','자료'],['deep-analysis','심층 분석']].map(([id,label])=>
+    mobileLink(projectHref(id),label,projectModules[id].icon,projectSection===id)):
+    common.map(([label,href,glyph,page])=>mobileLink('#'+href,label,glyph,state.page===page)).slice(0,3);
+  const mobileMenu=`<nav class="mobile-project-nav" aria-label="모바일 탐색">${shortcuts.join('')}
+    <details class="mobile-project-menu"><summary>${icon('layers',18)}<span>전체 메뉴</span></summary>
+      <div class="mobile-project-panel">
+        ${project?'<p>'+profileDetail+'</p>'+projectItems.map(item=>mobileLink(projectHref(item.id),item.label,item.icon,projectSection===item.id)).join(''):''}
+        <p>프로젝트</p>
+        ${profileProjects.map(p=>mobileLink('#'+projectRoute(profile.id,p.id,'overview'),p.title,'layers',p.id===project?.id)).join('')}
+        <p>작업공간</p>
+        ${common.map(([label,href,glyph,page])=>mobileLink('#'+href,label,glyph,!project&&state.page===page)).join('')}
+        ${mobileLink('#profile','마이페이지','users',state.page==='profile')}
+        ${mobileLink('#home','첫 화면','home',state.page==='home')}
+      </div></details></nav>`;
   $('#sidebar').innerHTML = `<a class="brand" href="#${profile?workspaceRoute(profile.id):'projects'}" aria-label="${workspaceTitle}"><div class="brand-icon">${icon('city',27)}</div><div class="side-label"><b>${workspaceTitle}</b><span>${profileName}${profile?.type==='sample'?' · 예시 프로필':''}</span></div></a>
     <div class="side-scroll">${project?sideSection('current',escape(project.title),currentNav):''}${sideSection('common','공통',commonNav)}${sideSection('projects','프로젝트',projectsNav,'<button type="button" class="side-project-add" data-action="project-new" aria-label="새 프로젝트 생성">＋</button>')}</div>
     <div class="side-footer">
@@ -448,7 +508,7 @@ function renderShell() {
         <a class="side-home-link" href="#home" aria-label="홈으로 돌아가기" title="홈으로 돌아가기">${icon('home',18)}<span class="side-label">홈으로 돌아가기</span></a>
         <button type="button" class="collapse" data-action="collapse" aria-label="${collapseLabel}" title="${collapseLabel}" aria-expanded="${!state.collapsed}">${icon('collapse',19)}</button>
       </div>
-    </div>`;
+    </div>${mobileMenu}`;
   const divider=icon('chevron',13);
   const sectionTitle=projectModules[projectSection]?.label||(projectSection==='chat'?'AI 어시스턴트':nav[state.page]?.[0]);
   const workspaceCrumb=profile?(state.page==='workspace-home'&&!project
@@ -460,7 +520,8 @@ function renderShell() {
     :`<a href="${projectHref('dashboard')}" title="${projectTitle}">${projectTitle}</a>`):'';
   const sectionCrumb=sectionTitle&&!dashboard&&(project||profile&&state.page!=='workspace-home')
     ?`${divider}<span aria-current="page" title="${escape(sectionTitle)}">${escape(sectionTitle)}</span>`:'';
-  $('#topbar').innerHTML = `<nav class="breadcrumb" aria-label="현재 위치"><a href="#projects" title="AI 데이터 스튜디오">AI 데이터 스튜디오</a>${workspaceCrumb?divider+workspaceCrumb:''}${projectCrumb?divider+projectCrumb:''}${sectionCrumb}</nav>
+  const mobileTitle=escape(dashboard?project?.title:sectionTitle||profile?.workspaceName||'AI 데이터 스튜디오');
+  $('#topbar').innerHTML = `<span class="mobile-page-title" title="${mobileTitle}">${mobileTitle}</span><nav class="breadcrumb" aria-label="현재 위치"><a href="#projects" title="AI 데이터 스튜디오">AI 데이터 스튜디오</a>${workspaceCrumb?divider+workspaceCrumb:''}${projectCrumb?divider+projectCrumb:''}${sectionCrumb}</nav>
     <div class="top-actions">${profile?.type==='sample'?'<span class="region-pill">예시 프로필 · 시연 자료</span>':''}<a class="avatar" href="#profile" aria-label="마이페이지">${icon('users',17)}</a></div>`;
 }
 
@@ -711,6 +772,7 @@ function sourceDetail(source) {
   const analysis=audit?.original&&audit.settings&&audit.options?.filter&&Array.isArray(audit.columns)?audit:null;
   const consumers=state.workspace.projects.filter(project=>project.profileId===activeProfile()?.id&&project.sourceIds.includes(source.id));
   const delivery=source.sample?'시연 자료':cloudSync?.head('profiles/'+activeProfile()?.id+'/sources/'+source.id)?'Google Drive와 기기':'기기 캐시';
+  const official=source.provenance?.officialDetail?source.provenance:null;
   const info=`<dl class="details"><dt>저장 위치</dt><dd>${delivery}</dd><dt>파일 크기 및 버전</dt><dd>${source.size!=null?fmt(source.size)+'바이트':'확인 불가'} · v${fmt(source.version||1)}</dd><dt>최종 변경</dt><dd>${escape(source.updatedAt||'기록 없음')}</dd><dt>연결 프로젝트</dt><dd>${escape(consumers.map(project=>project.title).join(', ')||'없음')}</dd>${source.api?`<dt>API 호스트 · 방식</dt><dd>${escape(source.api.origin)} · GET</dd><dt>최근 성공</dt><dd>${escape(source.api.lastSuccess)}</dd>`:''}</dl>`;
   const aggregationOptions=(value)=>[['strict','최신 기준일의 같은 값만 사용'],['sum','최신 기준일 합계'],['average','최신 기준일 평균']].map(([id,label])=>`<option value="${id}" ${id===value?'selected':''}>${label}</option>`).join('');
   const manual=source.sample?'':section('열 매핑과 사용자 지표',`<form id="source-mapping" class="form">
@@ -721,6 +783,7 @@ function sourceDetail(source) {
     <div class="form-actions"><button class="btn primary">매핑 저장</button></div></form>`);
   return `${heading(escape(source.name),'데이터 관리센터 / 데이터 분석 결과',action('목록','go-data')+action(analysis&&!reference?'등록된 결과 다운로드':'원본 데이터 다운로드','download-source',{icon:'download'})+(source.type==='API'?action('API 데이터 갱신','refresh-api-source'):'')+(source.sample?'':action('삭제','delete-source')))}
     ${legacyPreview(source)?workCard('이전 미리보기 등록본',`<p>${fmt(source.rows.length)}행이 저장됐습니다. 전체 범위 분석에 사용하려면 원본으로 데이터셋을 새로 등록하세요.</p>${action('원본 다시 선택','tabular-analysis')}`):''}
+    ${official?workCard('공식 출처',`<dl class="details"><dt>공식 데이터명</dt><dd>${escape(official.officialTitle)}</dd><dt>제공기관</dt><dd>${escape(official.officialProvider||'확인 필요')}</dd><dt>카탈로그 · ID</dt><dd>${escape(official.catalogName)} · ${escape(official.officialId)}</dd><dt>확인 시점</dt><dd>${escape(official.officialCheckedAt)}</dd><dt>검증 범위</dt><dd>${escape(official.verification||'메타데이터')}</dd></dl>${/^https:\/\//.test(official.officialDetail)?`<a class="btn" href="${escape(official.officialDetail)}" target="_blank" rel="noopener noreferrer">공식 상세 페이지</a>`:''}`):''}
     ${workCard('저장 위치 및 원본 정보',info+(changed?'<p class="form-error">Drive 원본이 변경되었거나 삭제되었습니다. 최신 원본으로 다시 분석해 주세요.</p>':'')+(head&&!head.deleted&&analysis?`<button class="btn" data-storage-action="analyze-file" data-cloud-key="${escape(head.key)}">원본 다시 분석</button>`:'')+(activeProject()&&!source.sample?action('이 프로젝트에서 연결 해제','unlink-project-source'):''))}
     ${analysis?workCard('분석 출처',`<dl class="details"><dt>원본과 버전</dt><dd>${escape(analysis.original.name)} · ${escape(analysis.original.version)}</dd><dt>시트 및 범위</dt><dd>${escape(analysis.settings.sheet||'—')} · ${escape(analysis.settings.range||'전체')}</dd><dt>분석 열</dt><dd>${escape(analysis.columns.join(', '))}</dd><dt>필터</dt><dd>${escape(analysis.options.filter.column?[analysis.options.filter.column,analysis.options.filter.operator,analysis.options.filter.value].join(' '):'전체')}</dd><dt>등록 범위</dt><dd>${fmt(analysis.matched)}개 결과 중 ${fmt(analysis.page)}페이지</dd><dt>집계</dt><dd>${escape(analysis.options.group||'전체')} · ${escape(analysis.options.value||'행 수')}${analysis.numeric?' · 합계 '+fmt(analysis.sum):''}</dd><dt>분석 시간</dt><dd>${escape(analysis.at)}</dd></dl>`):''}
     ${Array.isArray(analysis?.groups)&&analysis.groups.length?workCard('저장된 그룹 집계',workTable(['그룹','행','합계','평균'],
@@ -795,7 +858,65 @@ function makeScenario(unitCost,impact) {
   };
 }
 
+const hubTasks=[
+  ['data','데이터 탐색','실제 외부 데이터 및 공식 출처 확보','search',/자료.*찾|데이터.*찾|탐색|출처/],
+  ['discover','문제 발굴','데이터 결합을 통한 새로운 과제 발견','target',/발굴|과제 추천|기회/],
+  ['deep-analysis','심층 분석','데이터 기반 원인 및 핵심 지표 분석','chart',/분석|가설|원인/],
+  ['simulation','정책 시뮬레이션','정책 대안별 예상 효과 및 비용 비교','sim',/시뮬|시나리오/],
+  ['optimization','예산 최적화','예산 배분 및 사업 효율성 검토','budget',/예산|비용|배분/],
+  ['reports','보고서 작성','프로젝트 분석 결과 및 근거 문서화','report',/보고서|문서화/]
+];
+let hubDraft=null,hubController=null,hubTransfer=null,hubDestination=null;
+function hubProjects(){return projectsFor(state.workspace,activeProfile().id).slice().sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)));}
+function hubState(){
+  if(hubDraft?.scope!==assistantScope()||hubDraft?.store!==storage)hubDraft={scope:assistantScope(),store:storage,question:'',project:'',source:''};
+  return hubDraft;
+}
+function hubTasksFor(profile,projects){
+  if(profile.type==='sample')return hubTasks;
+  const tags=[profile.purpose,profile.roles,profile.interests,profile.details,profile.goal,profile.workflow,profile.experience,...projects.map(p=>p.domain)].flat().join(' ');
+  const business=/창업|기업|사업|business/.test(tags),research=/대학|연구|research/.test(tags);
+  const labels=business?['시장 데이터 탐색','사업 기회 발굴','고객 및 시장 분석','사업 시나리오 비교','비용 분석','사업 보고서 작성']:research?['연구 데이터 탐색','연구 과제 발굴','데이터 심층 분석','시나리오 비교','연구 비용 검토','연구 보고서 작성']:['데이터 탐색','문제 발굴','심층 분석','시나리오 비교','비용 검토','보고서 작성'];
+  return hubTasks.map(([id,,desc,mark,rule],i)=>[id,labels[i],i===3?'활성 시뮬레이션에서 조건별 결과 비교':i===4?'예산 모듈에서 배분 및 비용 검토':desc,mark,rule]);
+}
+function hubSection(p,id){
+  const menu=projectMenu(p);
+  if(menu.some(m=>m.id===id))return id;
+  if(id==='deep-analysis')return menu.find(m=>m.group==='전문 분석')?.id;
+}
+function hubPage(){
+  const profile=activeProfile(),projects=hubProjects(),tasks=hubTasksFor(profile,projects),draft=hubState(),messages=assistantMessages(),last=messages.at(-1);
+  const recent=projects.slice(0,3),sample=profile.type==='sample';
+  const options=(items,label)=>items.map(x=>`<option value="${escape(x.id)}" ${[draft.project,draft.source].includes(x.id)?'selected':''}>${escape(x[label])}</option>`).join('');
+  const related=projects.find(p=>p.id===last?.projectId);
+  return `<div class="assistant-hub"><section class="hub-hero"><i class="hub-spark" aria-hidden="true">${icon('ai',44)}</i><span>${sample?'CITY TWIN AI':'AI DATA STUDIO'} ASSISTANT</span><h1>오늘 어떤 업무를 도와드릴까요?</h1><p>${sample?'데이터 탐색부터 정책 분석, 의사결정까지 AI와 함께하세요.':'자료를 찾고 분석 방향을 정하거나 프로젝트 작업을 이어가세요.'}</p><form id="hub-question"><textarea name="question" required maxlength="1000" aria-label="업무 요청" placeholder="필요한 업무나 궁금한 내용을 자유롭게 입력하세요.">${escape(draft.question)}</textarea><div class="hub-compose"><details ${draft.project||draft.source?'open':''}><summary>데이터 및 프로젝트 참조</summary><label>프로젝트<select name="project"><option value="">선택 안 함</option>${options(projects,'title')}</select></label><label>데이터<select name="source"><option value="">선택 안 함</option>${options(scopedSources(),'name')}</select></label></details>${state.assistant.busy?(hubController?action('취소','hub-stop'):'<span>응답 중…</span>'):'<button class="btn primary" aria-label="업무 요청 보내기">↑</button>'}</div></form><small>${escape(profile.workspaceName)} · ${state.config.claudeReady?'Claude 설정됨':'로컬 업무 안내'}</small></section>
+  ${messages.length?`<section class="card hub-block" aria-live="polite"><h2>업무 대화</h2>${messages.length>2?`<details><summary>이전 대화 보기</summary>${messages.slice(0,-2).map(m=>`<p><b>${m.role==='user'?'나':'어시스턴트'}</b> ${escape(m.text)}</p>`).join('')}</details>`:''}${messages.slice(-2).map(m=>`<p><b>${m.role==='user'?'나':'어시스턴트'}</b> ${escape(m.text)}</p>`).join('')}${related?`<p>관련 프로젝트 · ${escape(related.title)}</p>`:''}${last?.role==='assistant'&&[...tasks.map(t=>t[0]),'create','dashboard'].includes(last.intent)?`<button class="btn" data-hub-task="${escape(last.intent)}" data-hub-project="${escape(related?.id||'')}">${escape(tasks.find(t=>t[0]===last.intent)?.[1]||(last.intent==='create'?'새 프로젝트 만들기':'프로젝트 열기'))}</button>`:''}${state.assistant.preferences.enabled?action('AI Chat 이어가기','assistant-open'):''}</section>`:''}
+  <section><h2>AI와 함께할 수 있는 업무</h2><div class="hub-grid">${tasks.map(([id,label,desc,mark])=>`<button type="button" class="hub-task" data-hub-task="${id}"><i>${icon(mark,22)}</i><span><strong>${label}</strong><small>${desc}</small></span><em>업무 시작하기 ›</em></button>`).join('')}</div></section>
+  <section class="card hub-block"><header><h2>내 프로젝트에서 작업 이어가기</h2><button type="button" class="text-button" data-action="hub-all">전체 프로젝트 보기 ›</button></header><div class="hub-grid">${recent.map(p=>`<a class="hub-project" href="#${projectRoute(profile.id,p.id,'dashboard')}"><strong>${escape(p.title)}</strong><small>${escape(p.objective||p.description)}</small><small>${escape(({planning:'계획 중',active:'진행 중',completed:'완료'})[p.status]||p.status)} · 연결 자료 ${p.sourceIds.length}개 · ${escape(new Date(p.updatedAt).toLocaleString('ko-KR'))}</small></a>`).join('')||action('새 프로젝트 만들기','project-new')}</div></section><a href="#ai">고급 정책 분석 열기</a></div>`;
+}
+function openHubTask(id,preferred){
+  if(![...hubTasks.map(task=>task[0]),'create','dashboard'].includes(id))return;
+  const draft=hubState(),profile=activeProfile(),projects=hubProjects(),project=projects.find(p=>p.id===(preferred||draft.project));
+  if(id==='create'){openProjectDialog();return;}
+  const goal=draft.question.trim()||assistantMessages().findLast(m=>m.role==='user')?.text||'';
+  if(['data','discover'].includes(id)){
+    hubTransfer={profile:profile.id,goal,source:draft.source,task:id};
+    location.hash=id==='data'&&project&&hubSection(project,'data')?projectRoute(profile.id,project.id,'data'):workspaceRoute(profile.id,id);
+    return;
+  }
+  const eligible=projects.filter(p=>hubSection(p,id));
+  const chosen=eligible.includes(project)?project:eligible.length===1?eligible[0]:null;
+  if(chosen){
+    const route=projectRoute(profile.id,chosen.id,hubSection(chosen,id));
+    hubDestination={route,goal,store:storage};
+    location.hash=route;return;
+  }
+  const dialog=$('#dialog');
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">작업할 프로젝트 선택</h2>${action('닫기','close')}</div><div class="hub-choice">${eligible.map(p=>`<button class="btn" data-hub-task="${escape(id)}" data-hub-project="${escape(p.id)}">${escape(p.title)} · ${escape(projectModules[hubSection(p,id)].label)}</button>`).join('')||'<p>현재 이 기능이 활성화된 프로젝트가 없습니다.</p>'+action('새 프로젝트 만들기','project-new')}</div>`;
+  if(!dialog.open)dialog.showModal();
+}
 function aiWorkspace() {
+  if(isHubRoute())return hubPage();
   const district=current(), value=metric(district,state.topic);
   return `${heading('AI 정책 분석','선택한 지역과 데이터를 바탕으로 정책의 예상 효과, 잠재 문제와 추가 확인 사항을 분석하세요.',badge(state.config.claudeReady?'Claude 설정됨':'기본 요약 사용',state.config.claudeReady?'teal':'orange'))}
     ${planNotice()}<div class="split ai-split">${section('분석 요청',`<form id="ask-ai" class="form">
@@ -818,7 +939,7 @@ function discoveryPage() {
     <span>${escape(source.name)}<small>${escape(source.type)} · ${fmt(datasetRowCount(source))}행</small></span></label>`).join('')}</fieldset>`:'';
   return `${heading(sample?nav.discover[0]:'AI 분석 계획','해결하고 싶은 상황이나 보유한 자료에서 분석 질문과 방법을 찾으세요.',
     action('데이터 등록','discover-register',{icon:'plus'})+action('저장한 과제','go-research',{icon:'report'}))}
-    <div class="split discovery-split">
+    <div class="discovery-page-content"><div class="split discovery-split">
     ${section('추천 요청',`<form id="discover-form" class="form">
       <div class="tabs" aria-label="과제 발굴 방식">${[['problem','문제에서 시작'],['data','데이터에서 시작']].map(([id,label])=>`<button type="button" data-discover-mode="${id}" aria-pressed="${view.mode===id}" ${view.busy?'disabled':''}>${label}</button>`).join('')}</div>
       ${view.mode==='problem'?`<label>해결하고 싶은 상황 <textarea name="situation" maxlength="1000" rows="4" required ${view.busy?'disabled':''} placeholder="예: 남구에서 고령 주민이 버스정류장까지 가는 길을 개선하고 싶어요.">${escape(view.question)}</textarea></label>`:''}
@@ -830,9 +951,9 @@ function discoveryPage() {
       <div class="form-actions"><button class="btn primary" ${view.busy?'disabled':''}>${icon('ai',18)} ${view.busy?'추천 중…':'과제 추천받기'}</button></div>
     </form>`)}
     <div class="discovery-results" aria-busy="${view.busy}">
-    <div class="card discovery-result-status" role="status">${view.busy?'상황과 선택한 데이터의 분석 가능성을 확인하고 있습니다.':view.plans.length?`추천 과제 ${view.plans.length}개 · ${view.engine}${view.fallback?' · Claude 응답을 받지 못해 기본 추천을 표시합니다.':''}`:'입력과 자료를 바탕으로 추천 과제와 실행 방법을 표시합니다.'}</div>
+    ${section('추천 결과',`<p class="discovery-result-status" role="status">${view.busy?'상황과 선택한 데이터의 분석 가능성을 확인하고 있습니다.':view.plans.length?`추천 과제 ${view.plans.length}개 · ${view.engine}${view.fallback?' · Claude 응답을 받지 못해 기본 추천을 표시합니다.':''}`:'입력과 자료를 바탕으로 추천 과제와 실행 방법을 표시합니다.'}</p>`)}
     ${view.plans.map((plan,index)=>discoveryCard(plan,index)).join('')}
-    </div></div>${catalogPanel(catalogState,Boolean(activeProject()))}`;
+    </div></div>${catalogPanel(catalogState,Boolean(activeProject()))}</div>`;
 }
 
 function discoveryCard(plan,index) {
@@ -1116,6 +1237,109 @@ function workspaceHome() {
     ${section('AI가 발견할 수 있는 가능성',`<div class="insight-list"><article><strong>보유 데이터 연결</strong><p>${state.sources.length?`${state.sources.length}개 등록 자료의 공통 식별자와 활용 가능성을 점검할 수 있습니다.`:'데이터를 등록하면 구조, 결측값, 결합 키를 분석합니다.'}</p></article><article><strong>맞춤 추천</strong><p>${escape(profile.goal||'프로필 목표와 관심 분야를 설정하면 관련 프로젝트를 추천합니다.')}</p></article><article><strong>후속 분석</strong><p>새 데이터가 추가되면 기존 프로젝트와의 연관성과 재분석 필요 여부를 안내합니다.</p></article></div>`)}</div>`;
 }
 
+const deepJobs=new Set(),deepErrors=new Map();
+const deepRead=p=>storage.readProject(p.id,'deep-analysis',{});
+function deepSave(p,patch,label) {
+  const old=deepRead(p),at=new Date().toISOString();
+  return storage.writeProject(p.id,'deep-analysis',{...old,...patch,updatedAt:at,history:[...(old.history||[]),{at,label}]});
+}
+function refreshDeepReview(button,message) {
+  const studio=$('.deep-studio');
+  const opened=[...studio.querySelectorAll('details')].map(detail=>detail.open);
+  const {action,key}=button.dataset;
+  const top=button.getBoundingClientRect().top;
+  render();
+  const updated=$('.deep-studio');
+  updated.querySelectorAll('details').forEach((detail,index)=>{detail.open=Boolean(opened[index]);});
+  const focused=[...updated.querySelectorAll(`[data-action="${action}"]`)].find(candidate=>candidate.dataset.key===key);
+  if(focused){
+    focused.focus({preventScroll:true});
+    window.scrollBy(0,focused.getBoundingClientRect().top-top);
+  }
+  toast(message);
+}
+function deepPage() {
+  const project=activeProject();
+  const evidence=studioEvidence();
+  const model=isBudget()?readBudget():null;
+  const budget=model?.programs.length?{sample:model.sample,lines:evaluateBudget(model).lines}:null;
+  return deepView({project,budget,sources:scopedSources(),menu:projectMenu(project),evidence,stale:studioStaleCheck(evidence),
+    deep:deepRead(project),error:deepErrors.get(project.id),needs:requirementsOf(project).map(n=>({...n,status:requirementStatus(n,scopedSources(),staleDataset)})),
+    plan:storage.readProject(project.id,executionKey,null),href:projectHref,history:investigationRecords(project),
+    messages:assistantMessages(assistantScope()),busy:deepJobs.has(project.id),ready:state.config.claudeReady});
+}
+function resultRanges(ref) {
+  if(!ref.id.startsWith('analysis:')||!ref.rows?.length)return;
+  const [headers,...rows]=ref.rows;
+  return headers.flatMap((name,i)=>{
+    const values=rows.map(row=>row[i]).filter(value=>typeof value==='number'&&Number.isFinite(value));
+    return values.length?[{column:name,minimum:Math.min(...values),maximum:Math.max(...values),numericRows:values.length}]:[];
+  }).slice(0,8);
+}
+function deepRefs(refs){return refs.map(({id,title,version,provenance})=>({id,title,version,provenance:(provenance||[]).map(({id,name,version})=>({id,name,version}))}));}
+async function runAgentDiscovery(goal,withColumns=false) {
+  if(catalogJob)return;
+  const project=activeProject(),profile=activeProfile(),scope=storage;
+  const referenced=catalogState.sourceId?scopedSources().filter(s=>s.id===catalogState.sourceId):scopedSources();
+  const columns=withColumns?[...new Set(referenced.flatMap(datasetColumns))].slice(0,32):[];
+  if(withColumns&&!columns.length){toast('먼저 분석에 사용할 자료를 연결하세요.');return;}
+  const controller=new AbortController();
+  catalogJob=controller;catalogState={goal,busy:true,agentBusy:true};render();
+  const current=()=>catalogJob===controller&&!controller.signal.aborted&&scope===storage&&activeProject()?.id===project?.id&&activeProfile()?.id===profile?.id;
+  try{
+    const response=await fetch('/api/agent-discovery',{method:'POST',headers:{'content-type':'application/json',accept:'application/x-ndjson'},body:JSON.stringify({goal,columns}),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(95000)])});
+    let agent;
+    if(response.headers.get('content-type')?.includes('application/x-ndjson')){
+      let buffer='';
+      const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+      try{for(;;){
+        const {done,value}=await reader.read();if(done)break;
+        buffer+=value;
+        const lines=buffer.split('\n');buffer=lines.pop();
+        for(const line of lines){
+          const event=JSON.parse(line);
+          if(event.result){if(event.status>=400)throw Error(event.result.error);agent=event.result;}
+          const status=current()&&$('#agent-discovery [role=status]');
+          if(status&&event.text)status.textContent=event.text;
+        }
+      }}finally{reader.releaseLock();}
+    }else agent=await response.json();
+    if(!current())return;
+    if(!agent)throw Error('탐색 응답이 중단되었습니다. 다시 시도하세요.');
+    if(!response.ok)throw Error(agent.error||'탐색 요청에 실패했습니다.');
+    catalogState={goal,agent,records:agent.records,done:true};
+    if(project){
+      const dashboard=storage.readProject(project.id,'dashboard',{});
+      storage.writeProject(project.id,'dashboard',{...dashboard,agentRuns:[...(dashboard.agentRuns||[]),agent].slice(-3)});
+    }
+  }catch(error){if(current())catalogState={goal,error:error.message};}
+  finally{if(catalogJob===controller){catalogJob=null;if(!controller.signal.aborted)render();}}
+}
+async function deepGenerate() {
+  const project=activeProject(),scope=assistantScope(),evidence=studioEvidence();
+  if(!project||deepJobs.has(project.id)) return;
+  const stale=studioStaleCheck(evidence),available=evidence.filter(r=>!stale(r)).slice(0,20);
+  const profileId=activeProfile()?.id,account=auth.user?.id;
+  deepJobs.add(project.id);deepErrors.delete(project.id);render();
+  try {
+    const refs=available.map(r=>({id:r.id,title:r.title,version:r.version,
+      columns:r.id.startsWith('data:')?datasetColumns(scopedSources().find(s=>'data:'+s.id===r.id)||{}).slice(0,12):undefined,
+      aggregates:resultRanges(r),metrics:r.metrics?.slice(0,4).map(({label,value,unit})=>({label,value,unit})),sample:r.provenance?.some(p=>scopedSources().some(s=>s.id===p.id&&s.sample))}));
+    const joins=relationships(scopedSources()).map(j=>({left:j.left,right:j.right,key:j.a,matched:j.overlap,duplicates:j.duplicates}));
+    const response=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({question:(project.objective||project.title).slice(0,1000),context:{task:'deep-proposal',refs,joins}})});
+    const result=await response.json();if(!response.ok||!result.proposal) throw Error(result.error||'분석 응답을 확인할 수 없습니다.');
+    if(assistantScope()!==scope||activeProject()?.id!==project.id||activeProfile()?.id!==profileId||auth.user?.id!==account)return;
+    if(deepRefs(available).some(studioStaleCheck(studioEvidence())))throw Error('참조 자료가 변경되었습니다. 다시 분석하세요.');
+    const p=result.proposal,old=deepRead(project);
+    const items=rows=>rows.map(row=>({...row,id:crypto.randomUUID(),refs:deepRefs(evidence.filter(r=>row.refs.includes(r.id)))}));
+    const saved=deepSave(project,{insight:p.insight,lastAI:new Date().toISOString(),requests:items(p.requests),
+      hypotheses:[...(old.hypotheses||[]),...items(p.hypotheses).map(h=>({...h,status:'AI 제안 가설'}))],
+      alternatives:[...(old.alternatives||[]),...items(p.alternatives).map(a=>({...a,method:a.description}))]},'AI 가설 및 대안 생성');
+    if(!saved)throw Error('저장 공간을 확인하고 다시 시도해 주세요.');
+    state.assistant.wallet=applyCreditUsage(state.assistant.wallet,result.usage||{});write('assistant-wallet',state.assistant.wallet);
+  }catch(error){if(assistantScope()===scope&&activeProfile()?.id===profileId&&auth.user?.id===account)deepErrors.set(project.id,error.message);}
+  finally{deepJobs.delete(project.id);if(assistantScope()===scope&&state.page==='deep-analysis')render();}
+}
 function projectOverview() {
   const project=activeProject(),profile=activeProfile(),linked=sources().filter(source=>project.sourceIds.includes(source.id));
   const tools=(project.reviewConfig?.problemDraft?action('심층 분석 및 과제 구체화','project-workflow'):'')+action('프로젝트 설정','project-settings')+action(project.favorite?'즐겨찾기 해제':'즐겨찾기','project-favorite')+action('이름 변경','project-rename')+
@@ -1440,7 +1664,7 @@ function studioEvidence({includeDecision=true,includeSimulations=true}={}) {
     version:source.version||1,provenance:[{id:source.id,name:source.name,version:source.version||1,rowCount:datasetRowCount(source)}],
     lines:[source.provider,source.sample?'가상 시연 자료':'사용자 등록 자료',source.provenance?.officialDetail].filter(Boolean)}));
   const analysis=Object.entries(analyses).filter(([,entry])=>entry.result).map(([id,{result,at,mapping,options}])=>({
-    id:'analysis:'+id,title:projectModules[id]?.label||id,version:at,provenance:result.provenance||[],
+    id:'analysis:'+id,mapping,title:projectModules[id]?.label||id,version:at,provenance:result.provenance||[],
     lines:[result.note,'계산 시점 '+at,result.scope?.inputRows==null?'':'분석 입력 '+result.scope.inputRows+'행',
       result.rows.length>100?'표 출력 100 / '+result.rows.length+'개 결과행':'',mapping?'열 매핑 '+JSON.stringify(mapping):'',
       options?'분석 조건 '+JSON.stringify(options):''].filter(Boolean),
@@ -1644,7 +1868,7 @@ function render() {
   renderShell();
   const plan=state.page==='dashboard'?dashboardPlan():null;
   const metrics=plan?dashboardMetrics(plan,researchSources(plan)):null;
-  const pages={'workspace-home':workspaceHome,'project-overview':projectOverview,'workspace-missing':workspaceMissing,
+  const pages={'deep-analysis':deepPage,'workspace-home':workspaceHome,'project-overview':projectOverview,'workspace-missing':workspaceMissing,
     dashboard:()=>activeProject()&&activeProfile()?.type!=='sample'?projectOverview():welcome.dashboardIntro(state.profile)+dashboard(plan,metrics),data:dataHub,geography,simulation,budget:budgetOptimization,
     blindspots:blindspotPage,discover:discoveryPage,research:()=>activeProject()?projectWorkflow():researchPage(),ai:()=>activeProject()?heading('AI 대화','이 프로젝트의 대화는 오른쪽 아래 AI Chat에서 확인할 수 있습니다.',action('AI Chat 열기','assistant-open')):aiWorkspace(),comparison:comparisonPage,reports:()=>activeProject()?projectReports():reports(),decision:projectDecision,performance:performancePage,
     'project-specialist':specialistView,'module-disabled':()=>heading('사용할 수 없는 프로젝트 기능','프로젝트 설정에서 사용할 기능을 선택하세요.',action('프로젝트 설정','project-settings')),
@@ -1652,7 +1876,11 @@ function render() {
   if (!Object.hasOwn(topicOptions(),state.topic)) state.topic='aging';
   const geoNotice=['geography','simulation'].includes(state.page)&&pendingGeoSources().length?
     workCard('원본 범위 지역 지표',`<p>연결된 원본 데이터셋의 지역 지표를 전체 조건에서 계산합니다.</p>${action('연결 자료 지역 집계','dataset-geography')}`):'';
-  $('#main').innerHTML=geoNotice+pages[state.page]();
+  const simulationTarget=state.page==='simulation'&&activeProject()?deepRead(activeProject()):null;
+  const alternative=simulationTarget?.alternatives?.find(a=>a.id===simulationTarget.simulationAlternative);
+  $('#main').innerHTML=geoNotice+(alternative?workCard('검토 중인 대안 · '+escape(alternative.title),'<p>'+escape(alternative.method||alternative.description)+'</p><p>'+escape(alternative.validation)+'</p>'):'')+pages[state.page]();
+  if(hubDestination?.route!==location.hash.slice(1)||hubDestination?.store!==storage)hubDestination=null;
+  if(hubDestination?.goal)$('#main').insertAdjacentHTML('afterbegin',workCard('업무 요청',`<p>${escape(hubDestination.goal)}</p>`));
   if(state.page==='decision') drawDecisionRadar($('#decision-radar'),readDecision());
   renderStorage();
   if ($('#map')) mountMap($('#map'),rows(),state.topic,current()?.name,chooseDistrict,state.config.naverId,topicInfo(),state.input);
@@ -2039,7 +2267,7 @@ async function submitStorage(form) {
 const csv = collection => collection.map(row=>row.map(csvQuote).join(',')).join('\r\n');
 
 let pendingApi, registerNonce=0, driveSourceRef=null;
-const apiResponseInputs=['endpoint','format','path','auth','secret','param','headerName'];
+const apiResponseInputs=['endpoint','format','path','auth','secret','param','headerName','country','start','end'];
 const apiSignature=form=>JSON.stringify(apiResponseInputs.map(name=>form.get(name)));
 
 function updateApiAuthFields(form) {
@@ -2105,12 +2333,20 @@ async function register(formElement, test=false) {
     let loaded, type;
     if (method==='api') {
       type='API';
-      loaded=pendingApi?.signature===signature?pendingApi.loaded:await fetchApiRows(form);
+      if(pendingApi?.signature===signature)loaded=pendingApi.loaded;
+      else if(official?.providerId==='world-bank'&&form.get('endpoint')===official.api){
+        const params=new URLSearchParams({indicator:official.sourceId,country:String(form.get('country')).toUpperCase(),start:form.get('start'),end:form.get('end')});
+        const response=await fetch('/api/indicator-preview?'+params);
+        const data=await response.json();if(!response.ok)throw Error(data.error);
+        loaded={rows:data.rows,raw:JSON.stringify(data.rows),format:'JSON',origin:'https://api.worldbank.org',path:'',authMode:'none',officialApi:data.api};
+        test=true;
+      }else loaded=await fetchApiRows(form);
       if (registerNonce!==nonce || !$('#dialog').open || signature!==apiSignature(new FormData(formElement))) return;
       if (test) {
         pendingApi={signature,loaded};
         const preview=loaded.rows.slice(0,3),keys=columns(preview).slice(0,6).map(({key})=>key);
         status.textContent='연결 성공 · '+fmt(loaded.rows.length)+'개 행 · '+loaded.format;
+        if(official){status.textContent+=' · '+(new Blob([loaded.raw]).size/1024).toFixed(1)+' KB · 미리보기 확인 후 등록하세요.';}
         status.classList.add('good');
         formElement.querySelector('#register-preview').innerHTML=keys.length?
           workTable(keys,preview.map(row=>keys.map(key=>escape(row[key])))):'';
@@ -2135,7 +2371,13 @@ async function register(formElement, test=false) {
       throw new Error('검색 결과 간편 등록은 1~10,000행을 지원합니다. 큰 파일은 CSV·Excel 분석에서 등록하세요.');
     const now=new Date().toISOString();
     const officialFields=official&&(method==='file'||form.get('endpoint')===official.api)?
-      {catalogId:official.id,officialDetail:official.detail,officialCheckedAt:official.checkedAt}:null;
+      {catalogId:official.id,officialTitle:official.title,officialProvider:official.organization,catalogName:official.provider,officialId:official.sourceId,officialDetail:official.detail,officialCheckedAt:official.checkedAt,coverage:official.coverage,license:official.license||official.terms,originalApi:loaded.officialApi||null,metadataUrl:official.metadataUrl||null,verification:method==='file'?'사용자가 선택한 파일 · 원본 일치 여부 확인 필요':'공식 API 행 확인'}:null;
+    const duplicate=loaded.officialApi&&sources().find(item=>item.provenance?.originalApi===loaded.officialApi);
+    if(duplicate){
+      const project=activeProject();
+      if(project&&!project.sourceIds.includes(duplicate.id)&&!persistWorkspace(updateProject(state.workspace,project.id,{sourceIds:[...project.sourceIds,duplicate.id]})))return;
+      $('#dialog').close();state.detail=duplicate.id;render();toast('같은 국가와 기간의 기존 자료를 열었습니다.');return;
+    }
     const source={...previous,id:previous?.id||crypto.randomUUID(),profileId:state.activeProfileId,visibility:'profile',origin:method,sample:false,
       provenance:{provider:String(form.get('provider')).trim()||'사용자 등록',registeredAt:previous?.createdAt||now,...officialFields},version:(previous?.version||0)+1,createdAt:previous?.createdAt||now,updatedAt:now,
       name,type,category:String(form.get('category')),provider:String(form.get('provider')).trim()||'사용자 등록',rows:loaded.rows,raw:loaded.raw,
@@ -2320,10 +2562,27 @@ function saveBudgetAction(actionName,data,id) {
   if (storage.writeProject(project.id,'budget-model',model)) render();
 }
 
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const menu=$('#sidebar').querySelector('.mobile-project-menu[open]');
+  if(menu){menu.open=false;menu.querySelector('summary').focus();}
+});
 document.addEventListener('click',event=>{
   if (!(event.target instanceof Element)) return;
+  const mobileMenu=$('#sidebar').querySelector('.mobile-project-menu[open]');
+  if(mobileMenu&&(!mobileMenu.contains(event.target)||event.target.closest('a'))) mobileMenu.open=false;
   const item=event.target.closest('button, a[href="#data"]');
   if (!item) return;
+  if(item.dataset.hubTask&&isHubRoute()){
+    if($('#dialog').open)$('#dialog').close();
+    openHubTask(item.dataset.hubTask,item.dataset.hubProject);return;
+  }
+  if(item.dataset.action==='hub-all'&&isHubRoute()){
+    const profile=activeProfile(),dialog=$('#dialog');
+    dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">전체 프로젝트</h2>${action('닫기','close')}</div><div class="hub-choice">${hubProjects().map(p=>`<button class="btn" data-hub-task="dashboard" data-hub-project="${escape(p.id)}">${escape(p.title)}</button>`).join('')||action('새 프로젝트 만들기','project-new')}</div>`;
+    dialog.showModal();return;
+  }
+  if(item.dataset.action==='hub-stop'){hubController?.abort();return;}
   if(item.hasAttribute('data-analysis-stop')) {specialistJob?.abort();return;}
   if (item.matches('a[data-setup-signup]')) {
     try {sessionStorage.setItem('city-twin-demo-goal',state.demo.question.trim());}
@@ -2332,9 +2591,37 @@ document.addEventListener('click',event=>{
   }
   const {action:act,topic,selectDistrict,filter,source,report,method,welcomeExample,section:sidebarSection}=item.dataset;
   const {studioLoad,studioClone,studioDelete,kpi}=item.dataset;
+  if(act==='deep-detail'){
+    const key=item.dataset.key,source=scopedSources().find(s=>s.id===key),j=relationships(scopedSources()).find(pair=>pair.id===key);
+    if(!source&&!j)return;
+    const target=document.querySelectorAll(source?'#deep-stage-0 details':'#deep-stage-1 details');
+    const index=source?scopedSources().findIndex(s=>s.id===source.id):relationships(scopedSources()).findIndex(pair=>pair.id===key);
+    const detail=target[index];if(detail){detail.open=true;detail.scrollIntoView({block:'center'});detail.querySelector('summary')?.focus();}return;
+  }
+  if(act==='deep-jump'){const el=document.getElementById('deep-stage-'+item.dataset.key);el?.focus();el?.scrollIntoView({block:'start'});return;}
+  if(act==='deep-review'){
+    const p=activeProject(),d=deepRead(p),i=Number(item.dataset.key),signature=reviewSignature(i,scopedSources(),studioEvidence(),d);
+    if(!signature)return;
+    const reviews={...d.reviews,[i]:d.reviews?.[i]===signature?null:signature};
+    if(deepSave(p,{reviews},'단계 검토 · '+item.title))refreshDeepReview(item,reviews[i]?'단계 검토를 완료했습니다.':'단계 검토 완료를 취소했습니다.');
+    return;
+  }
+  if(act==='deep-generate'){void deepGenerate();return;}
+  if(act==='deep-search'){pendingDeepSearch={project:activeProject().id,query:item.dataset.key};location.hash=projectHref('data');return;}
+  if(act==='deep-join'){const p=activeProject(),joins=new Set(deepRead(p).joins||[]),key=item.dataset.key;
+    if(joins.has(key))joins.delete(key);else if(relationships(scopedSources()).some(j=>j.id===key&&j.overlap))joins.add(key);
+    if(deepSave(p,{joins:[...joins]},'결합 기준 검토'))refreshDeepReview(item,joins.has(key)?'결합 기준 확인을 저장했습니다.':'결합 기준 확인을 취소했습니다.');return;}
+  if(act==='deep-apply'||act==='deep-sim'){
+    const p=activeProject(),a=deepRead(p).alternatives?.find(r=>r.id===item.dataset.key);if(!a)return;
+    if(act==='deep-sim'){if(projectMenu(p).some(m=>m.id==='simulation')&&deepSave(p,{simulationAlternative:a.id},'시뮬레이션 검토 대상 선택'))location.hash=projectHref('simulation');return;}
+    const nodes=workflowNodes(p);if(nodes.some(n=>n.deepAlternative===a.id))return toast('이미 업무 단계에 반영했습니다.');
+    if(nodes.length>=50)return toast('업무 단계는 최대 50개입니다.');
+    if(storage.writeProject(p.id,'workflow',[...nodes,{id:crypto.randomUUID(),deepAlternative:a.id,title:a.title,description:a.method||a.description,validation:a.validation,status:'시작 전'}]))toast('업무 단계에 추가했습니다.');return;
+  }
   if(item.dataset.storageAction) {void storageAction(item);return;}
   if(item.dataset.studioAction) {handleStudioClick(item);return;}
   if(item.dataset.needEdit!==undefined) {openRequirement(item.dataset.needEdit);return;}
+  if(item.dataset.agentCancel!==undefined){catalogJob?.abort();catalogJob=null;catalogState={goal:catalogState.goal};render();return;}
   if(item.dataset.catalogNeed!==undefined) {
     const candidate=catalogState.records?.[Number(item.dataset.catalogNeed)];
     if(candidate) openRequirement('',candidate);
@@ -2362,17 +2649,31 @@ document.addEventListener('click',event=>{
     const api=item.dataset.catalogRegister!==undefined;
     const candidate=catalogState.records?.[Number(api?item.dataset.catalogRegister:item.dataset.catalogFile)];
     if(!candidate||(api&&!/^https:\/\/api\.worldbank\.org\/v2\/country\/KOR\/indicator\/[A-Z0-9.]+\?format=json&source=2&per_page=100$/.test(candidate.api))) return;
+    const existing=!api&&sources().find(s=>s.provenance?.catalogId===candidate.id);
+    if(existing){
+      const project=activeProject();
+      if(project&&!project.sourceIds.includes(existing.id)){
+        if(!persistWorkspace(updateProject(state.workspace,project.id,{sourceIds:[...project.sourceIds,existing.id]})))return;
+        toast('보관함의 기존 자료를 프로젝트에 연결했습니다.');
+      }else toast('이미 등록된 자료를 엽니다.');
+      state.detail=existing.id;render();return;
+    }
     openRegistration(api?'api':'file');
     registrationCatalog=candidate;
     const form=$('#register-form');
-    form.elements.title.value=candidate.title.slice(0,100);
-    form.elements.provider.value=(candidate.organization||candidate.provider).slice(0,70);
+    form.elements.title.maxLength=Math.max(100,candidate.title.length);
+    form.elements.title.value=candidate.title;
+    form.elements.provider.maxLength=Math.max(70,candidate.organization?.length||0);
+    form.elements.provider.value=candidate.organization||'';
     if(api) {
+      const year=new Date().getFullYear();
+      form.querySelector('#register-preview').insertAdjacentHTML('beforebegin',`<div class="work-fields"><label>국가 코드<input name="country" required value="KOR" pattern="[A-Za-z]{3}" maxlength="3"></label><label>시작 연도<input required name="start" type="number" value="${year-10}"></label><label>종료 연도<input required name="end" type="number" value="${year}"></label></div>`);
       form.elements.endpoint.value=candidate.api;
       form.elements.format.value='JSON';
       form.elements.path.value='1';
       form.elements.auth.value='none';
       updateApiAuthFields(form);
+      void register(form,true);
     }
     return;
   }
@@ -2493,11 +2794,22 @@ document.addEventListener('click',event=>{
       {heading:'실행 단계와 검증',lines:[],rows:[['단계','상태','산출물','검증 기준'],...workflowNodes(project).map(node=>[
         node.title,node.status,node.output||'',node.validation||''
       ])]},
+      {heading:'활용 자료 및 출처',lines:linked.map(s=>[s.name,s.provider,'v'+(s.version||1),s.sample?'시연 자료':'등록 자료',datasetRowCount(s)+'행'].join(' · '))},
+      {heading:'원본 품질',rows:[['자료','검사 범위','결측값','중복 행'],...linked.map(source=>{
+        const q=requirementQuality({},source);
+        return [source.name,q.range,Array.isArray(q.nulls)?q.nulls.reduce((sum,n)=>sum+n,0):q.nulls??'미확인',q.duplicateRows??'미확인'];
+      })]},
+      {heading:'결합 키 검토',lines:relationships(linked).map(j=>[j.left,j.a+' ↔ '+j.b,j.right,'공통 키 '+j.overlap,'중복 일치 '+j.duplicates,(deepRead(project).joins||[]).includes(j.id)?'담당자 기준 확인':'검증 필요'].join(' · '))},
+      ...studioSimulations().map(r=>({heading:r.title,lines:(r.metrics||[]).map(m=>[m.label,m.value,m.unit].filter(v=>v!=null).join(' '))})),
+      ...['hypotheses','alternatives','requests'].flatMap(key=>(deepRead(project)[key]||[]).map(item=>({heading:item.title,lines:[item.status||'검토 제안',item.description,item.method,item.target,item.resources,item.effect,item.limits,item.validation,item.opinion,...(item.refs||[]).map(r=>r.title+' · '+r.version)].filter(Boolean)}))),
       ...investigationRecords(project).map(r=>({heading:r.topic+' · '+r.actor,lines:[r.at,r.text,...(r.answer?['AI 검토 제안',r.answer]:[]),...r.evidence.flatMap(ref=>[ref.title+' · '+ref.version,...(ref.lines||[]),...(ref.provenance||[]).map(p=>p.name+' · v'+p.version)])]})),
       ...Object.entries(items).filter(([,entry])=>entry.result).map(([id,{result,at}])=>({heading:projectModules[id]?.label||id,
       lines:[result.note,'계산 시점 '+at,...(needsRefresh(result)?['연결 원본 갱신 필요. 이 보고서는 저장된 분석을 포함합니다.']:[]),
-        ...result.provenance.map(ref=>[ref.name,'v'+ref.version,ref.range,ref.rowCount==null?'':ref.rowCount+'행',ref.originalVersion].filter(Boolean).join(' · '))],
-      rows:[result.headers,...result.rows.slice(0,300)]}))];
+        ...result.provenance.flatMap(ref=>{
+          const original=ref.officialSource||linked.find(s=>s.id===ref.id&&(s.version||1)===(ref.version||1))?.provenance;
+          return original?.officialDetail?[[original.officialTitle,original.officialProvider,original.officialId,original.officialDetail,original.originalApi,original.officialCheckedAt,original.license,original.verification,ref.columns?.join(', ')].filter(Boolean).join(' · ')]:[];
+        }),...result.provenance.map(ref=>[ref.name,'v'+ref.version,ref.range,ref.rowCount==null?'':ref.rowCount+'행',ref.originalVersion].filter(Boolean).join(' · '))],
+      rows:[result.headers,...result.rows.slice(0,300).map(row=>row.map(formatAnalysisValue))]}))];
     downloadReport('프로젝트 결과 보고서.docx',createWorkspaceDocx(activeProject().title,sections));return;
   }
   if (item.dataset.workflowEdit) {workflowEditor(item.dataset.workflowEdit);return;}
@@ -2771,6 +3083,7 @@ document.addEventListener('click',event=>{
   }
 });
 document.addEventListener('input',event=>{
+  if(event.target.form?.id==='hub-question'&&['question','source','project'].includes(event.target.name))hubState()[event.target.name]=event.target.value;
   if(event.target.form?.dataset.method==='api'&&apiResponseInputs.includes(event.target.name)) clearApiCheck(event.target.form);
   if(event.target.id==='welcome-question') {
     Object.assign(state.demo,{question:event.target.value,typing:true});
@@ -2876,6 +3189,20 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('submit',async event=>{
   const form=event.target;
+  if(form.id==='hub-question'){
+    event.preventDefault();
+    const question=form.elements.question.value.trim();
+    if(question&&isHubRoute()&&!state.assistant.busy)await sendAssistantQuestion(question,false,true);
+    return;
+  }
+  if(form.id==='deep-chat'){event.preventDefault();const q=String(new FormData(form).get('question')).trim(),scope=assistantScope();if(q&&!state.assistant.busy){await sendAssistantQuestion(q);if(scope===assistantScope()&&state.page==='deep-analysis')render();}return;}
+  if(form.dataset?.deepEdit){event.preventDefault();const kind=form.dataset.deepEdit;if(!['hypotheses','alternatives'].includes(kind))return;
+    const p=activeProject(),d=deepRead(p),fields=new FormData(form),id=form.dataset.id||crypto.randomUUID(),rows=d[kind]||[];
+    const previous=rows.find(row=>row.id===id);
+    const item={...previous,...Object.fromEntries(fields),id,updatedAt:new Date().toISOString(),refs:deepRefs(studioEvidence().filter(r=>fields.getAll('ref').includes(r.id)))};delete item.ref;
+    item.refs.push(...(previous?.refs||[]).filter(r=>fields.getAll('oldRef').includes(r.id)));delete item.oldRef;
+    if(!String(item.title).trim()||kind==='hypotheses'&&!hypothesisStates.includes(item.status))return;
+    if(deepSave(p,{[kind]:[...rows.filter(r=>r.id!==id),item]},item.title+' 검토 저장'))render();return;}
   if(form.id==='investigation-review') {event.preventDefault();await saveInvestigation(form,event.submitter?.value);return;}
   if(form.dataset?.catalogAttach!==undefined) {
     event.preventDefault();
@@ -2892,6 +3219,7 @@ document.addEventListener('submit',async event=>{
   if(form.id.startsWith('studio-report-')||['studio-criterion','studio-alternative','studio-select','studio-sensitivity'].includes(form.id)) {
     event.preventDefault();handleStudioSubmit(form);return;
   }
+  if(form.id==='agent-discovery'){event.preventDefault();const fields=new FormData(form);await runAgentDiscovery(String(fields.get('goal')).trim(),fields.get('mode')==='schema');return;}
   if(form.id==='catalog-search') {
     event.preventDefault();
     if(catalogState.busy) return;
@@ -3008,6 +3336,7 @@ document.addEventListener('submit',async event=>{
       });
       if(controller.signal.aborted||scope!==storage||activeProject()?.id!==project.id||projectSection!==section) return;
       result.provenance=inputs.map(source=>({id:source.id,name:source.name,version:source.version||1,sample:source.sample,
+        ...(source.provenance?.officialDetail?{officialSource:{...source.provenance,analysis:undefined}}:{}),
         provider:source.provider,originalFileId:source.cloudRef?.id,originalVersion:source.dataset?.originalVersion||source.cloudRef?.sha256,
         range:datasetRange(source),rootRows:source.dataset?.lineage.rootRows??datasetRowCount(source),rowCount:datasetRowCount(source),
         filteredRows:source.dataset?.lineage.filteredRows??0,excludedRows:source.dataset?.lineage.excludedRows??0,

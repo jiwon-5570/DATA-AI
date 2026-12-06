@@ -1,7 +1,8 @@
 const entries = [
   ['dashboard','종합 대시보드','dashboard','종합',null],
-  ['finance','재정 현황 분석','chart','예산 기초','finance',['회계연도','재원','확정·의무 지출']],
   ['data','데이터 및 근거자료','database','자료 및 기초 분석',null],
+  ['deep-analysis','AI 심층 분석','ai','자료 및 기초 분석',null],
+  ['finance','재정 현황 분석','chart','예산 기초','finance',['회계연도','재원','확정·의무 지출']],
   ['programs','정책사업 관리','layers','예산 기초','programs',['사업별 예산 요구·산출 근거']],
   ['population','인구 현황 및 변화','chart','전문 분석','population',['지역','연도','인구']],
   ['migration','인구 유입·유출','chart','전문 분석','migration',['지역','연도','전입','전출']],

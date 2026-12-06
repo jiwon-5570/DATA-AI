@@ -16,6 +16,7 @@ export const assetManifest = {'/': ['index.html', 'text/html'], '/styles.css': [
   '/workspace/models.js': ['workspace/models.js', 'text/javascript'], '/samples/daegu-profile.js': ['samples/daegu-profile.js', 'text/javascript'],
   '/workspace/project-templates.js': ['workspace/project-templates.js', 'text/javascript'],
   '/workspace/module-registry.js': ['workspace/module-registry.js', 'text/javascript'],
+  '/projects/deep-analysis.js':['projects/deep-analysis.js','text/javascript'],
   '/projects/budget.js': ['projects/budget.js', 'text/javascript'],
   '/projects/budget-views.js': ['projects/budget-views.js', 'text/javascript'],
   '/projects/analysis.js': ['projects/analysis.js', 'text/javascript'],

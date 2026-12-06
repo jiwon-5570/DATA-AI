@@ -132,6 +132,7 @@ test('계보는 원본 연결을 표시하고 버전이 달라진 확정 결과�
     executions:[{plan:executionPlan,states:{group:{status:'완료',provenance:[sales]}}}]});
   assert.deepEqual(graph[0].parents,['월별 매출.csv']);
   assert.equal(graph[0].version,'hash-v2');
+  assert.equal(graph[1].label,'매출·유동인구·업종');
   assert.equal(graph[1].status,'갱신 필요');
   assert.equal(graph[2].status,'갱신 필요');
 });

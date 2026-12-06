@@ -1,4 +1,4 @@
-const stateKeys=['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results','report-snapshots','map-settings','settings','analysis-execution-v5','decision-studio','report-studio','investigation-reviews'];
+const stateKeys=['scenarios','simulation-studio','workflow','chats','dashboard','recommendations','analyses','budget-model','analysis-results','report-snapshots','map-settings','settings','analysis-execution-v5','decision-studio','report-studio','investigation-reviews','deep-analysis'];
 const profileKey=id=>'profiles/'+id;
 const projectKey=(profile,id)=>profileKey(profile)+'/projects/'+id;
 const remoteAccount=id=>'account:'+id;

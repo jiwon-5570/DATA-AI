@@ -2,7 +2,7 @@ import {copyFile, mkdir, readFile, writeFile} from 'node:fs/promises';
 import {loadAssets} from './assets.mjs';
 
 const worker = await readFile('worker/index.js', 'utf8');
-const services = (await Promise.all(['auth','cloud-google','cloud-api','discovery-api'].map(name=>readFile('worker/'+name+'.js','utf8'))))
+const services = (await Promise.all(['auth','cloud-google','cloud-api','discovery-api','agent-discovery'].map(name=>readFile('worker/'+name+'.js','utf8'))))
   .map(source=>source.replace(/^(?:import|export) \{[^\n]*\}[^\n]*$/gm,'')).join('\n');
 const assets = await loadAssets();
 await mkdir('dist/server', {recursive: true});

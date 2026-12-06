@@ -26,7 +26,7 @@ const str=value=>String(value??'').trim();
 export const validPopulationRecord=(year,total)=>/^\d{4}$/.test(str(year))&&positive(n(total));
 const group=(rows,key)=>Map.groupBy(rows,key);
 const percent=(next,before)=>before>0?(next-before)/before*100:null;
-const fmt=value=>value==null?'자료 없음':typeof value==='number'?value.toLocaleString('ko-KR',{maximumFractionDigits:2}):value;
+export const formatAnalysisValue=value=>value==null?'자료 없음':typeof value==='number'?value.toLocaleString('ko-KR',{maximumFractionDigits:3}):value;
 export function distanceMeters(a,b) {
   const rad=Math.PI/180;
   const h=Math.sin((b.lat-a.lat)*rad/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((b.lng-a.lng)*rad/2)**2;
@@ -180,5 +180,5 @@ export function analysisView(section,sources,saved) {
     (result?.scope?workCard('분석 범위 및 근거',workTable(['데이터셋','범위','원본 범위','입력','필터 제외','처리 제외','원본 버전','열'],result.provenance.map(ref=>[
       e(ref.name),e(ref.range),e(ref.rootRows),e(ref.rowCount),e(ref.filteredRows),e(ref.excludedRows),e(ref.originalVersion||ref.version),e(ref.columns?.join(', '))
     ]))+`<p class="note">실행 ${e(saved.at)} · 처리된 입력 ${e(result.scope.inputRows)}행${result.scope.used==null?'':' · 계산에 사용 '+e(result.scope.used)+'행'} · 결과 ${e(result.rows.length)}행</p>`):'')+
-    (result?workCard('저장된 분석 결과',`<p class="note">${e(result.note)} · ${e(result.provenance.map(s=>s.name+' v'+(s.version||1)).join(', '))}</p>${result.provenance.some(ref=>!sources.some(s=>s.id===ref.id&&(s.version||1)===(ref.version||1)))?'<p class="form-error">원본이 변경되었습니다. 분석을 다시 실행하세요.</p>':''}${workTable(result.headers,result.rows.slice(0,300).map(row=>row.map(value=>e(fmt(value)))))}<button type="button" class="btn" data-action="analysis-export">결과 CSV</button>`):'');
+    (result?workCard('저장된 분석 결과',`<p class="note">${e(result.note)} · ${e(result.provenance.map(s=>s.name+' v'+(s.version||1)).join(', '))}</p>${result.provenance.some(ref=>!sources.some(s=>s.id===ref.id&&(s.version||1)===(ref.version||1)))?'<p class="form-error">원본이 변경되었습니다. 분석을 다시 실행하세요.</p>':''}${workTable(result.headers,result.rows.slice(0,300).map(row=>row.map(value=>e(formatAnalysisValue(value)))))}<button type="button" class="btn" data-action="analysis-export">결과 CSV</button>`):'');
 }

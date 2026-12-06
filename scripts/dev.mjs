@@ -33,7 +33,9 @@ http.createServer(async (req, res) => {
       chunks.push(chunk);
     }
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
-    const request = new Request(url, {method: req.method, headers: req.headers, body});
+    const controller=new AbortController();
+    res.once('close',()=>{if(!res.writableEnded)controller.abort();});
+    const request = new Request(url, {method: req.method, headers: req.headers, body,signal:controller.signal});
     const output = await worker.fetch(request, {...process.env,AUTH_DB}, {assets: await loadAssets()});
     res.writeHead(output.status, Object.fromEntries(output.headers));
     if(output.body) Readable.fromWeb(output.body).on('error',()=>res.destroy()).pipe(res);
